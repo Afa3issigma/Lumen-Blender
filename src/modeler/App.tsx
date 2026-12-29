@@ -1,3 +1,4 @@
+import {WeightEditor} from "./WeightEditor";
 import {History, Inspector} from "./ProjectTools";
 import {serializeDoc} from "./io";
 import { version } from "../../package.json";
@@ -395,7 +396,7 @@ export function ModelerApp() {
               {PIVOTS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>
             <button type="button" className={s.snapGrid ? "on" : ""} title="Snap to grid" onClick={() => s.patchUi({ snapGrid: !s.snapGrid })}>Grid</button>
-            <button type="button" className={s.snapVert ? "on" : ""} title="Snap to vertex" onClick={() => s.patchUi({ snapVert: !s.snapVert })}>Vert</button>
+            <button type="button" className={s.snapVert ? "on" : ""} title="Snap to vertex" onClick={() => s.patchUi({ snapVert: !s.snapVert })}>Vertex snap</button>
             <button type="button" className={s.ortho ? "on" : ""} title="Orthographic camera" onClick={() => s.patchUi({ ortho: !s.ortho })}>Ortho</button>
             <select title="Shading" value={s.shading} onChange={(e) => s.patchUi({ shading: e.target.value as Shading })}>
               {SHADINGS.map((mode) => <option key={mode} value={mode}>{mode[0].toUpperCase() + mode.slice(1)}</option>)}
@@ -651,10 +652,19 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
           <input className="lm-field" type="number" step="0.005" value={obj.aperture ?? 0} onChange={(e) => patchCamera(obj.id, { aperture: Number(e.target.value) })} />
         </Fold>
       )}
-      {obj.kind === "mesh" && s.doc.objects.some(o=>o.kind==="armature") && (
+      {obj.jointBinding && <Fold title="Imported skin">
+        <p className="lm-muted">{obj.jointBinding.joints.length} joints · Select a joint to edit its local transform. Edit mode shows the rest mesh.</p>
+        <select className="lm-field" value="" onChange={e=>s.selectOnly(e.target.value)}>
+          <option disabled value="">Select joint…</option>
+          {obj.jointBinding.joints.map(id=><option key={id} value={id}>{s.doc.objects.find(o=>o.id===id)?.name}</option>)}
+        </select>
+        <button className="lm-chip" onClick={()=>s.detachSkin(obj.id)}>Detach skin</button>
+      </Fold>}
+      {obj.kind === "mesh" && !obj.jointBinding && s.doc.objects.some(o=>o.kind==="armature") && (
         <Fold title="Skinning">
           <p className="lm-muted">Auto-weight in local space. Align the mesh and rig origins before binding.</p>
           {s.doc.objects.filter(o=>o.kind==="armature").map(o=><button key={o.id} className="lm-chip" onClick={()=>s.bindArmature(o.id)}>{obj.armatureId===o.id?"Rebind":"Bind"} to {o.name}</button>)}
+          {obj.skin && <button className="lm-chip" onClick={()=>s.detachSkin(obj.id)}>Detach skin</button>}
         </Fold>
       )}
       {obj.kind === "armature" && (
@@ -679,6 +689,7 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
       )}
       {s.mode === "edit" && (
         <Fold title="Edit selection">
+          {s.elem==="vert" && (obj.jointBinding || obj.skin) && <WeightEditor key={obj.id} obj={obj}/>}
           <div style={{ display: "flex", gap: 6 }}>
             {ELEMS.map((el) => (
               <button key={el} type="button" className={`lm-chip ${s.elem === el ? "on" : ""}`} onClick={() => s.patchUi({ elem: el })}>{el}</button>
@@ -965,7 +976,7 @@ function LearnPanel() {
       <p>5. Select the object, press the keyframe button, move it, keyframe again, then play.</p>
       <p>Box and lasso are on the view header. The corner gizmo and numpad 1 / 3 / 7 set front, side, and top. Ortho is the Ortho button or numpad 5. Vertex snap is the Vert button.</p>
       <h3>Limits, stated plainly</h3>
-      <p className="lm-muted">This is not Blender. There is no .blend import. FBX is geometry-only and may drop skins. Booleans need closed, overlapping solids. Sculpting pushes existing vertices — subdivide first for more detail. The node editor is a small color / noise / mix graph, not Cycles. Area lights do not cast shadows. Save a .lumen project to keep rigs. Mesh exports bake the current static pose. Ambient occlusion is vertex-based, not screen-space, and shows in Rendered view as darker creases. Bevel is the whole object, not one edge.</p>
+      <p className="lm-muted">This is not Blender. There is no .blend import. FBX is geometry-only and may drop skins. Booleans need closed, overlapping solids. Sculpting pushes existing vertices — subdivide first for more detail. The node editor is a small color / noise / mix graph, not Cycles. Area lights do not cast shadows. Save a .lumen project to keep native rig controls. GLB and glTF export skeletons as joint trees. Ambient occlusion is vertex-based, not screen-space, and shows in Rendered view as darker creases. Bevel is the whole object, not one edge.</p>
       <button type="button" className="lm-chip" onClick={() => s.patchUi({ modal: "shortcuts" })}><Keyboard size={14} /> Shortcuts</button>
       <label className="lm-row"><input type="checkbox" checked={s.blenderKeys} onChange={(e) => s.patchUi({ blenderKeys: e.target.checked })} /> Blender-like keys (G R S E Tab)</label>
       <label className="lm-row"><input type="checkbox" checked={s.showTopology} onChange={(e) => s.patchUi({ showTopology: e.target.checked })} /> Show ngon edges</label>
@@ -1211,8 +1222,8 @@ function ExportDialog({ view, onClose }: { view: RefObject<ViewportApi | null>; 
         <p className="lm-muted">Save a .lumen project to keep the whole scene editable. PNG captures the viewport.</p>
         <label><input type="checkbox" checked={onlySelected} onChange={e => setOnlySelected(e.target.checked)} /> Selected meshes only</label>
         <p>{count} visible {count === 1 ? "mesh" : "meshes"} for 3D export</p>
-        <p className="lm-muted">Mesh exports bake modifiers and omit rigs, lights and cameras. GLB and glTF preserve parenting and include basic materials, base and normal maps and object keys. Smooth easing becomes linear. Procedural nodes are omitted.</p>
-        <p className="lm-muted">OBJ, STL and PLY flatten parenting and omit textures and animation. STL also drops UVs. OBJ has no companion MTL.</p>
+        <p className="lm-muted">Mesh exports omit lights and cameras. GLB and glTF support four joint influences per vertex, preserve parenting and include basic materials, base and normal maps and object keys. Smooth easing becomes linear. Procedural nodes are omitted.</p>
+        <p className="lm-muted">OBJ, STL and PLY bake static poses, flatten parenting and omit textures and animation. STL also drops UVs. OBJ has no companion MTL.</p>
         {failure && <p role="alert">{failure}</p>}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           <button type="button" className="lm-chip" onClick={() => saveProject(s.doc)}><Download size={14} /> Lumen project</button>

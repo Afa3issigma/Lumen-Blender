@@ -388,11 +388,11 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const arm = obj.armatureId ? hierarchy.get(obj.armatureId) : undefined;
       const boneRot = arm && state.playing ? sampleObject(arm,state.frame,state.doc.settings.interp).boneRot : undefined;
       const posed = arm?.bones?.map(b=>({...b,rotation:boneRot?.[b.id] ?? b.rotation}));
-      const evalKey = JSON.stringify([obj.geometryId,asset.rev,useEval,obj.modifiers,posed]);
-      if (useEval && (obj.modifiers.length || posed)) {
+      const evalKey = JSON.stringify([obj.geometryId,asset.rev,useEval,obj.modifiers,posed,obj.jointBinding ? [state.revision,state.playing?state.frame:null] : null]);
+      if (useEval && (obj.modifiers.length || posed || obj.jointBinding)) {
         if (entry.evalKey !== evalKey) {
           try {
-            entry.evalPoly = evaluateMesh(obj, state.doc,{posed});
+            entry.evalPoly = evaluateMesh(obj, state.doc,{posed,frame:state.playing?state.frame:undefined});
           } catch (err) {
             entry.evalPoly = asset.mesh;
             state.setError(err instanceof Error ? err.message : "Modifier failed");

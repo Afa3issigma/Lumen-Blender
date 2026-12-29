@@ -111,6 +111,8 @@ export type PrimitiveSpec = {
   rings: number;
 };
 
+export type JointBinding = { joints:string[]; inverses:number[][]; indices:number[]; weights:number[] };
+
 export type SceneObject = {
   id: string;
   name: string;
@@ -140,6 +142,7 @@ export type SceneObject = {
   focus?: number;
   aperture?: number;
   bones?: Bone[];
+  jointBinding?: JointBinding;
   armatureId?: string | null;
   skin?: { boneId: string; weight: number }[][] | null;
 };

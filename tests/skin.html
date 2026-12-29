@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Skin round trip</title>
+<body>Running</body>
+<script type="module">
+import {exportGLTF,importFile,serializeDoc,parseProject} from "/src/modeler/io.ts";
+import {evaluateMesh} from "/src/modeler/evaluate.ts";
+function check(ok,msg){if(!ok)throw Error(msg)}
+const base={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1],parentId:null,modifiers:[],visible:true,smooth:true,locked:false,keyframes:[]};
+const mesh={pos:[0,0,0,1,0,0,1,2,0,0,2,0],faces:[[0,1,2],[0,2,3]],uvs:[[[0,0],[1,0],[1,1]],[[0.25,0],[1,1],[0,1]]]};
+const arm={...base,id:"arm",kind:"armature",name:"Arm",bones:[
+  {id:"a",name:"Base",parentId:null,head:[0,0,0],tail:[0,1,0],rotation:[0,0,0]},
+  {id:"b",name:"Tip",parentId:"a",head:[0,1,0],tail:[0,2,0],rotation:[0,0,0]}
+],keyframes:[{boneId:"b",frame:1,boneRotation:[0,0,0]},{boneId:"b",frame:25,boneRotation:[0,0,Math.PI/2]}]};
+const panel={...base,kind:"mesh",id:"panel",name:"Panel",position:[3,0,0],geometryId:"g",armatureId:"arm",
+  skin:[0,0,0.75,1].map(w=>[{boneId:"a",weight:1-w},{boneId:"b",weight:w}])};
+const settings={fps:24,frameStart:1,frameEnd:25,interp:"linear"};
+const source={objects:[panel,arm,{...base,id:"other",name:"Other",kind:"mesh",geometryId:"g"}],geometries:{g:{mesh,rev:1}},materials:[],settings,cursor:[0,0,0]};
+let url;
+HTMLAnchorElement.prototype.click=function(){url=this.href};
+for(const binary of [true,false]){
+  let doc=source;
+  for(let pass=1;pass<=2;pass++){
+    const target=doc.objects.find(o=>o.name==="Panel");
+    await exportGLTF(doc,binary,[target.id]);
+    const blob=await (await fetch(url)).blob();
+    const loaded=await importFile(new File([blob],binary?"rig.glb":"rig.gltf"),24);
+    doc=parseProject(serializeDoc({...loaded,settings,cursor:[0,0,0]}));
+    const obj=doc.objects.find(o=>o.name==="Panel");
+    check(doc.objects.length===3 && obj.jointBinding.joints.length===2,"selected joint count");
+    const bone=doc.objects.find(o=>o.name==="Tip");
+    check(bone.keyframes.length===2 && bone.parentId===obj.jointBinding.joints[0],"joint hierarchy and keys");
+    const rest=evaluateMesh(obj,doc,{frame:1});
+    const pose=evaluateMesh(obj,doc,{frame:25});
+    check(rest.pos.length===15,"UV split");
+    const close=(a,b)=>Math.abs(a-b)<1e-5;
+    for(let i=0;i<rest.pos.length;i+=3){
+      const [x,y]=rest.pos.slice(i,i+2);
+      const w=y===0?0:x===1?0.75:1;
+      check(close(pose.pos[i],x*(1-w)+(1-y)*w) && close(pose.pos[i+1],y*(1-w)+(1+x)*w),"deformed position "+pose.pos);
+    }
+  }
+}
+document.body.textContent="Passed";
+</script>

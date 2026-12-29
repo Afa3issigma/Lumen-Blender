@@ -1,3 +1,4 @@
+import {deformBinding} from "./skin";
 import {ancestors} from "./hierarchy";
 import * as THREE from "three";
 import { applyModifier } from "./modifiers";
@@ -87,10 +88,11 @@ export function worldMesh(obj: SceneObject, mesh: PolyMesh): PolyMesh {
   return transformMesh(mesh, objectMatrixElements(obj));
 }
 
-export function evaluateMesh(obj: SceneObject, doc: Doc, opts?: { skipBoolean?: boolean; applySkin?: boolean; posed?:Bone[] }): PolyMesh {
+export function evaluateMesh(obj: SceneObject, doc: Doc, opts?: { skipBoolean?: boolean; applySkin?: boolean; posed?:Bone[];frame?:number }): PolyMesh {
   const asset = obj.geometryId ? doc.geometries[obj.geometryId] : undefined;
   if (!asset) return { pos: [], faces: [] };
   let mesh = cloneMesh(asset.mesh);
+  if(opts?.applySkin!==false && obj.jointBinding) deformBinding(mesh,obj,doc,opts?.frame);
   if (opts?.applySkin !== false && obj.armatureId && obj.skin) {
     const arm = doc.objects.find((o) => o.id === obj.armatureId && o.kind === "armature");
     if (arm?.bones) mesh = skinMesh(mesh, opts?.posed ?? arm.bones, obj.skin);

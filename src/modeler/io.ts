@@ -1,3 +1,4 @@
+import { readBinding, validateBinding, exportDocument, skinnedNode } from "./skin";
 import { ancestors } from "./hierarchy";
 import * as THREE from "three";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
@@ -76,7 +77,10 @@ export function parseProject(text: string): Doc {
   }
   const byId = new Map(doc.objects.map((o) => [o.id, o]));
   if (byId.size !== doc.objects.length) throw Error("Duplicate object identifiers.");
-  for (const obj of doc.objects) ancestors(obj, byId);
+  for (const obj of doc.objects) {
+    ancestors(obj, byId);
+    if (obj.jointBinding) validateBinding(obj.jointBinding, doc.geometries[obj.geometryId!].mesh.pos.length / 3, byId);
+  }
   for (const geo of Object.values(doc.geometries)) {
     const err = validateMesh(geo.mesh);
     if (err) throw new Error(err);
@@ -114,7 +118,8 @@ function materialFor(doc: Doc, obj: SceneObject): THREE.MeshStandardMaterial {
 
 const sources = new WeakMap<THREE.Object3D, SceneObject>();
 
-export function buildExportRoot(doc: Doc, selected?: string[]): THREE.Scene {
+export function buildExportRoot(doc: Doc, selected?: string[], preserveSkin = false): THREE.Scene {
+  if (preserveSkin) doc = exportDocument(doc, selected);
   const root = new THREE.Scene();
   root.name = "Lumen";
   const cache = new Map<string, THREE.MeshStandardMaterial>();
@@ -128,17 +133,27 @@ export function buildExportRoot(doc: Doc, selected?: string[]): THREE.Scene {
     for (const p of parents) if (!nodes.has(p.id)) nodes.set(p.id, new THREE.Group());
     if (![...obj.position, ...obj.rotation, ...obj.scale].every(Number.isFinite))
       throw Error(obj.name + " has an invalid transform.");
-    const mesh = evaluateMesh(obj, doc);
+    const binding = preserveSkin ? obj.jointBinding : undefined;
+    if (
+      binding &&
+      obj.modifiers.some((m) => m.enabled && !["smooth", "displace", "deform", "triangulate"].includes(m.type))
+    )
+      throw Error("Disable topology-changing modifiers before exporting a skin.");
+    const mesh = evaluateMesh(obj, doc, { applySkin: !binding });
+    if (binding) validateBinding(binding, mesh.pos.length / 3, byId);
     if (obj.geometryId && doc.geometries[obj.geometryId]?.mesh.uvs && !mesh.uvs) {
       throw Error(
         obj.name + " lost its UVs during modifier evaluation. Disable the modifier or apply it and unwrap again.",
       );
     }
-    const geo = indexedGeometry(mesh, obj.smooth);
+    const vertices: number[] = [];
+    const geo = indexedGeometry(mesh, obj.smooth, binding ? vertices : undefined);
     const id = obj.materialId ?? doc.materials[0]?.id ?? "";
     const material = cache.get(id) ?? materialFor(doc, obj);
     cache.set(id, material);
-    const threeMesh = new THREE.Mesh(geo, material);
+    const threeMesh = binding
+      ? skinnedNode(geo, material, binding, vertices, byId, nodes)
+      : new THREE.Mesh(geo, material);
     nodes.set(obj.id, threeMesh);
   }
   for (const [id, threeMesh] of nodes) {
@@ -158,7 +173,7 @@ export function buildExportRoot(doc: Doc, selected?: string[]): THREE.Scene {
 }
 
 export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[]) {
-  const root = buildExportRoot(doc, selected);
+  const root = buildExportRoot(doc, selected, true);
   try {
     const loader = new THREE.TextureLoader();
     const seen = new Set<THREE.Material>();
@@ -264,6 +279,7 @@ function disposeRoot(root: THREE.Object3D) {
   root.traverse((child) => {
     const mesh = child as THREE.Mesh;
     mesh.geometry?.dispose?.();
+    if (child instanceof THREE.SkinnedMesh) child.skeleton.dispose();
     const mat = mesh.material;
     if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
     else {
@@ -281,6 +297,7 @@ export function objectsFromGroup(
     name?: string;
     tracks?: { name: string; times: ArrayLike<number>; values: ArrayLike<number> }[];
   }[] = [],
+  includeSkins = true,
 ): { objects: SceneObject[]; geometries: Doc["geometries"]; materials: Doc["materials"] } {
   const geometries: Doc["geometries"] = {};
   const materials: Doc["materials"] = [];
@@ -290,6 +307,11 @@ export function objectsFromGroup(
   const required = new Set<THREE.Object3D>();
   group.traverse((child) => {
     if (!(child as THREE.Mesh).isMesh) return;
+    if (includeSkins && child instanceof THREE.SkinnedMesh) {
+      for (const bone of child.skeleton.bones) {
+        for (let p: THREE.Object3D | null = bone; p && p !== group; p = p.parent) required.add(p);
+      }
+    }
     for (let p = child.parent; p && p !== group; p = p.parent) required.add(p);
   });
   const names = new Set<string>();
@@ -368,6 +390,15 @@ export function objectsFromGroup(
     }
     objects.push(obj);
   });
+  if (includeSkins) {
+    const byId = new Map(objects.map((o) => [o.id, o]));
+    for (const [node, id] of ids) {
+      if (!(node instanceof THREE.SkinnedMesh)) continue;
+      const obj = byId.get(id)!;
+      obj.jointBinding = readBinding(node, ids);
+      validateBinding(obj.jointBinding, geometries[obj.geometryId!].mesh.pos.length / 3, byId);
+    }
+  }
   if (objects.length === 0) throw new Error("No mesh data was found in that file.");
   return { objects, geometries, materials };
 }
@@ -440,7 +471,7 @@ export async function importFile(
       const built = objectsFromGroup(gltf.scene, fps, gltf.animations);
       return {
         ...built,
-        note: "Imported glTF. Object hierarchy and transform clips imported. Skins and advanced maps omitted. One material per mesh.",
+        note: "Imported glTF. Object hierarchy and transform clips imported. Four-weight skins supported. Advanced maps omitted. One material per mesh.",
       };
     }
     if (name.endsWith(".obj")) {
@@ -458,7 +489,7 @@ export async function importFile(
     if (name.endsWith(".fbx")) {
       const group = await new FBXLoader().loadAsync(url);
       return {
-        ...objectsFromGroup(group),
+        ...objectsFromGroup(group, fps, [], false),
         note: "Imported FBX geometry. Complex materials, skinning, and some animations may be incomplete — FBX support in the browser is limited.",
       };
     }

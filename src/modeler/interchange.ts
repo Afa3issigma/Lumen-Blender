@@ -13,7 +13,7 @@ export function geometryToPoly(geo: THREE.BufferGeometry): PolyMesh {
   const remap: number[] = [];
   for (let i = 0; i < p.count; i++) {
     const point = [p.getX(i), p.getY(i), p.getZ(i)];
-    if (!geo.index) {
+    if (!geo.index && !geo.hasAttribute("skinIndex")) {
       const key = point.join("/");
       const prior = unique.get(key);
       if (prior !== undefined) {
@@ -26,26 +26,36 @@ export function geometryToPoly(geo: THREE.BufferGeometry): PolyMesh {
     mesh.pos.push(...point);
   }
   for (let i = 0; i < count; i += 3) {
-    mesh.faces.push([i, i + 1, i + 2].map(j => geo.index?.getX(j) ?? remap[j]));
+    mesh.faces.push([i, i + 1, i + 2].map((j) => geo.index?.getX(j) ?? remap[j] ?? j));
   }
   const err = validateMesh(mesh);
   if (err) throw Error(err);
-  if (uv) mesh.uvs = mesh.faces.map((face, f) => face.map((v, c) => {
-    const i = geo.index ? v : f * 3 + c;
-    const pair = [uv.getX(i), uv.getY(i)];
-    if (!pair.every(Number.isFinite)) throw Error("Invalid UV coordinates.");
-    return pair;
-  }));
+  if (uv)
+    mesh.uvs = mesh.faces.map((face, f) =>
+      face.map((v, c) => {
+        const i = geo.index ? v : f * 3 + c;
+        const pair = [uv.getX(i), uv.getY(i)];
+        if (!pair.every(Number.isFinite)) throw Error("Invalid UV coordinates.");
+        return pair;
+      }),
+    );
   return mesh;
 }
 
 // Reuse corners only when source topology, shading and texture coordinates agree.
-export function indexedGeometry(mesh: PolyMesh, smooth: boolean) {
+export function indexedGeometry(mesh: PolyMesh, smooth: boolean, sourceVertices?: number[]) {
   const err = validateMesh(mesh);
   if (err || !mesh.faces.length) throw Error(err || "No faces to export.");
-  if (mesh.uvs && (mesh.uvs.length !== mesh.faces.length || mesh.faces.some((face,i) =>
-    mesh.uvs?.[i]?.length !== face.length || mesh.uvs[i].some(pair => pair.length !== 2 || !pair.every(Number.isFinite))
-  ))) throw Error("UVs no longer match the faces. Unwrap the mesh before exporting.");
+  if (
+    mesh.uvs &&
+    (mesh.uvs.length !== mesh.faces.length ||
+      mesh.faces.some(
+        (face, i) =>
+          mesh.uvs?.[i]?.length !== face.length ||
+          mesh.uvs[i].some((pair) => pair.length !== 2 || !pair.every(Number.isFinite)),
+      ))
+  )
+    throw Error("UVs no longer match the faces. Unwrap the mesh before exporting.");
   const { positions, normals, uvs } = buildRenderArrays(mesh, smooth, false);
   const indices: number[] = [];
   const seen = new Map<string, number>();
@@ -53,10 +63,12 @@ export function indexedGeometry(mesh: PolyMesh, smooth: boolean) {
   for (const face of mesh.faces) {
     for (let k = 1; k < face.length - 1; k++) {
       for (const v of [face[0], face[k], face[k + 1]]) {
-        const p = corner * 3, u = corner * 2;
-        const key = [v, normals[p], normals[p+1], normals[p+2], uvs[u], uvs[u+1]].join("/");
+        const p = corner * 3,
+          u = corner * 2;
+        const key = [v, normals[p], normals[p + 1], normals[p + 2], uvs[u], uvs[u + 1]].join("/");
         let index = seen.get(key);
         if (index === undefined) {
+          sourceVertices?.push(v);
           index = seen.size;
           seen.set(key, index);
           positions.copyWithin(index * 3, p, p + 3);

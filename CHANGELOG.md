@@ -1,5 +1,18 @@
 # Lumen release history
 
+## 1.3.0
+
+- GLB and glTF imports keep joint hierarchies, inverse bind matrices, vertex weights and joint transform clips. Imported joints appear as editable scene objects. Use **Object → Imported skin** to select a joint.
+- GLB and glTF export includes required joints when exporting a selected mesh. Native armatures export as a joint tree per bound mesh. UV and shading splits inherit the source vertex weights.
+- Select a bound mesh, choose **Edit → Vert**, then open **Object → Edit selection**. Choose a joint, set its percentage and click **Set selected weights**. Other influences share the remaining weight proportionally. Use Undo to reverse the whole edit.
+- Use **Detach skin** to remove a binding before topology changes. The rest mesh remains editable. Saving a .lumen project first keeps a portable copy of the rig.
+
+### Limits and verification
+
+This release supports up to four influences per vertex. Weight editing uses vertex selection. Brush painting, morph targets, retargeting, FBX rig import and exact animation tangents remain open. Native rigs use local-space deformation. Topology-changing modifiers must be disabled for rigged glTF export. OBJ, STL and PLY still bake static geometry.
+
+Run `npm test` for data and deformation checks. With `npm run dev` running, open `/tests/skin.html` to exercise two successive GLB and glTF round trips with selected export, UV splits, project serialization and animated joint weights. The page displays “Passed” after all checks succeed.
+
 ## 1.2.0
 
 - The release badge stays visible on narrow screens. The browser tab also shows the version.

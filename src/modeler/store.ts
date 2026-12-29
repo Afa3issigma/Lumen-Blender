@@ -1,3 +1,4 @@
+import {assignWeight} from "./skin";
 import {objectMatrixElements} from "./evaluate";
 import {ancestors} from "./hierarchy";
 import { create } from "zustand";
@@ -125,6 +126,8 @@ export type LumenState = {
   addCamera: () => void;
   addEmpty: () => void;
   addArmature: () => void;
+  assignWeight: (boneId:string,weight:number)=>void;
+  detachSkin: (id:string)=>void;
   bindArmature: (armatureId:string) => void;
   deleteSelection: () => void;
   duplicate: (linked?: boolean) => void;
@@ -305,6 +308,17 @@ export const useLumen = create<LumenState>((set, get) => {
     const next = cloneDoc(get().doc);
     try {
       recipe(next);
+      const liveIds=new Set(next.objects.map(o=>o.id));
+      for(const obj of next.objects){
+        if(obj.skin && obj.armatureId){
+          if(!liveIds.has(obj.armatureId))throw Error("Detach the bound mesh before deleting its armature.");
+          if(obj.skin.length*3!==next.geometries[obj.geometryId!].mesh.pos.length)throw Error("Detach the skin before changing vertex count.");
+        }
+        const b=obj.jointBinding;
+        if(!b)continue;
+        if(b.joints.some(id=>!liveIds.has(id)))throw Error("Cannot remove a joint used by a mesh. Detach its skin first.");
+        if(b.indices.length!==next.geometries[obj.geometryId!].mesh.pos.length/3*4)throw Error("Detach the imported skin before changing vertex count.");
+      }
     } catch (err) {
       const text = err instanceof Error ? err.message : "Something went wrong.";
       set({ status: text, toast: text, errorText: text });
@@ -515,6 +529,19 @@ export const useLumen = create<LumenState>((set, get) => {
         set({ selectedIds: [obj.id], activeId: obj.id });
       }, "Added a two-bone armature. Select a mesh and choose Bind to skin it.");
     },
+    assignWeight:(boneId,weight)=>commit(doc=>{
+      const obj=doc.objects.find(o=>o.id===get().activeId);
+      if(!obj)throw Error("Select a bound mesh.");
+      const joints=obj.jointBinding?.joints ?? doc.objects.find(o=>o.id===obj.armatureId)?.bones?.map(b=>b.id) ?? [];
+      assignWeight(obj,joints,get().selVerts,boneId,weight);
+    },"Updated joint weights."),
+    detachSkin: id=>commit(doc=>{
+      const obj=doc.objects.find(o=>o.id===id);
+      if(!obj)return;
+      delete obj.jointBinding;
+      obj.skin=null;
+      obj.armatureId=null;
+    },"Skin detached. Rest geometry retained."),
     bindArmature: (armatureId) => {
       commit((doc) => {
         const meshObj = doc.objects.find((o) => o.id === get().activeId && o.kind === "mesh");
@@ -725,7 +752,9 @@ export const useLumen = create<LumenState>((set, get) => {
         }
       })();
       if (!obj?.geometryId) return;
-      const err = validateMesh(mesh);
+      const protectedMesh=get().doc.objects.some(o=>o.geometryId===obj.geometryId && (o.jointBinding || o.skin));
+      const err = protectedMesh && mesh.pos.length!==get().doc.geometries[obj.geometryId].mesh.pos.length
+        ? "Detach the skin before changing vertex count." : validateMesh(mesh);
       if (err) {
         set({ status: err, toast: err });
         return;
