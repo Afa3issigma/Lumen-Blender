@@ -1000,10 +1000,15 @@ export function displace(mesh: PolyMesh, strength: number, scale: number): PolyM
 
 export function triangulateMesh(mesh: PolyMesh): PolyMesh {
   const faces: number[][] = [];
-  for (const f of mesh.faces) {
-    for (let k = 1; k < f.length - 1; k++) faces.push([f[0], f[k], f[k + 1]]);
-  }
-  return { pos: mesh.pos.slice(), faces };
+  const uvs: number[][][] | undefined = mesh.uvs ? [] : undefined;
+  mesh.faces.forEach((f, i) => {
+    for (let k = 1; k < f.length - 1; k++) {
+      faces.push([f[0], f[k], f[k + 1]]);
+      const loop = mesh.uvs?.[i];
+      if (loop) uvs?.push([loop[0], loop[k], loop[k + 1]]);
+    }
+  });
+  return { pos: mesh.pos.slice(), faces, uvs };
 }
 
 export function simpleDeform(mesh: PolyMesh, kind: "bend" | "twist" | "taper", angle: number, axis: 0 | 1 | 2): PolyMesh {
@@ -1043,13 +1048,11 @@ export function simpleDeform(mesh: PolyMesh, kind: "bend" | "twist" | "taper", a
 
 export function recalcOutward(mesh: PolyMesh): PolyMesh {
   const c = meshCentroid(mesh);
-  const faces = mesh.faces.map((f) => {
-    const n = faceNormal(mesh, f);
-    const fc = faceCentroid(mesh, f);
-    if (dot(n, sub(fc, c)) < 0) return f.slice().reverse();
-    return f.slice();
+  const reverse: number[] = [];
+  mesh.faces.forEach((f, i) => {
+    if (dot(faceNormal(mesh, f), sub(faceCentroid(mesh, f), c)) < 0) reverse.push(i);
   });
-  return { pos: mesh.pos.slice(), faces, uvs: mesh.uvs };
+  return flipFaces(mesh, reverse);
 }
 
 export function flipFaces(mesh: PolyMesh, faceIndices: number[] | null): PolyMesh {
@@ -1057,7 +1060,7 @@ export function flipFaces(mesh: PolyMesh, faceIndices: number[] | null): PolyMes
   return {
     pos: mesh.pos.slice(),
     faces: mesh.faces.map((f, i) => (!set || set.has(i) ? f.slice().reverse() : f.slice())),
-    uvs: mesh.uvs,
+    uvs: mesh.uvs?.map((loop, i) => !set || set.has(i) ? loop.slice().reverse() : loop.slice()),
   };
 }
 

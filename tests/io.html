@@ -1,0 +1,44 @@
+<link rel="icon" href="data:,">
+<title>Lumen interchange tests</title>
+<body>Running…</body>
+<script type="module">
+import {buildExportRoot, exportGLTF, importFile, parseProject, serializeDoc} from "/src/modeler/io.ts";
+function check(ok, msg) { if (!ok) throw Error(msg); }
+const canvas = document.createElement("canvas");
+canvas.width = canvas.height = 2;
+const ctx = canvas.getContext("2d");
+ctx.fillStyle = "red";
+ctx.fillRect(0,0,2,1);
+ctx.fillStyle = "blue";
+ctx.fillRect(0,1,2,1);
+const mesh = {pos:[0,0,0,1,0,0,1,1,0,0,1,0], faces:[[0,1,2],[0,2,3]],uvs:[[[0,0],[1,0],[1,1]],[[0,0],[1,1],[0,1]]]};
+import {flipFaces, triangulateMesh} from "/src/modeler/mesh.ts";
+const quad={...mesh, faces:[[0,1,2,3]], uvs:[[[0,0],[1,0],[1,1],[0,1]]]};
+check(triangulateMesh(quad).uvs[1][2][1]===1 && flipFaces(quad,null).uvs[0][0][1]===1,"UV editing");
+const mat = {id:"m",name:"Red Blue",color:"#ffffff",roughness:0,metalness:0,mapUrl:canvas.toDataURL()};
+const obj = {id:"a",name:"Test.A",metadata:{tag:42},kind:"mesh",visible:true,geometryId:"g",materialId:"m",smooth:true,modifiers:[],position:[0,0,0],rotation:[0,0,0],scale:[1,1,1],keyframes:[{frame:1,rotation:[0,0,0]},{frame:31,rotation:[0,1,0]}]};
+const doc = {settings:{fps:30,interp:"linear"},materials:[mat,{...mat,id:"n",roughness:1}],geometries:{g:{mesh,rev:1}},objects:[obj,{...obj,id:"b",name:"B"},{...obj,id:"c",name:"C",materialId:"n"}]};
+check(parseProject(serializeDoc(doc)).objects[0].metadata.tag === 42,"project metadata");
+const root = buildExportRoot(doc,["a"]);
+check(root.children.length===1 && root.children[0].geometry.attributes.position.count===4,"selection or indexing");
+mesh.uvs[1][0][0]=0.25;
+check(buildExportRoot(doc).children[0].geometry.attributes.position.count===5,"UV seam");
+let url;
+HTMLAnchorElement.prototype.click=function(){url=this.href};
+for (const binary of [true,false]) {
+  await exportGLTF(doc,binary);
+  const blob = await (await fetch(url)).blob();
+  const {objects,materials,geometries} = await importFile(new File([blob], binary?"model.glb":"model.gltf"),30);
+  check(objects.length===3 && objects[0].name==="Test.A" && objects[0].metadata.tag===42,"objects");
+  check(materials.length===2 && materials[0].roughness===0 && objects[0].materialId===objects[1].materialId,"materials");
+  check(geometries[objects[0].geometryId].mesh.uvs[1][0][0]===0.25,"UVs");
+  const key=objects[0].keyframes[1];
+  check(key?.frame===31 && Math.abs(key.rotation[1]-1)<1e-5,"rotation");
+  const img = new Image();
+  img.src=materials[0].mapUrl;
+  await img.decode();
+  ctx.drawImage(img,0,0);
+  check(ctx.getImageData(0,0,1,1).data[0]===255 && ctx.getImageData(0,1,1,1).data[2]===255,"texture orientation");
+}
+document.body.textContent="Passed";
+</script>

@@ -123,6 +123,7 @@ export type SceneObject = {
   visible: boolean;
   locked: boolean;
   geometryId?: string;
+  metadata?: Record<string, unknown>;
   materialId?: string;
   modifiers: Modifier[];
   smooth: boolean;

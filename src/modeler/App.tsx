@@ -1149,26 +1149,36 @@ function AddBtn({ icon, label, onClick }: { icon: ReactNode; label: string; onCl
 
 function ExportDialog({ view, onClose }: { view: RefObject<ViewportApi | null>; onClose: () => void }) {
   const s = useLumen();
+  const [onlySelected, setOnlySelected] = useState(false);
+  const ids = onlySelected ? s.selectedIds : undefined;
+  const count = s.doc.objects.filter(o => o.visible && o.kind === "mesh" && (!ids || ids.includes(o.id))).length;
+  const [failure, setFailure] = useState("");
   const run = async (fn: () => Promise<void> | void) => {
     try {
+      setFailure("");
       await fn();
       s.setStatus("Export finished.");
     } catch (err) {
-      s.setError(err instanceof Error ? err.message : "Export failed");
+      setFailure(err instanceof Error ? err.message : "Export failed");
     }
   };
   return (
     <div className="lm-overlay" onClick={onClose}>
       <div className="lm-dialog" onClick={(e) => e.stopPropagation()}>
         <h2>Save and export</h2>
-        <p className="lm-muted">Project files are JSON, not .blend. Mesh exports use the modifier result.</p>
+        <p className="lm-muted">Save a .lumen project to keep the whole scene editable. PNG captures the viewport.</p>
+        <label><input type="checkbox" checked={onlySelected} onChange={e => setOnlySelected(e.target.checked)} /> Selected meshes only</label>
+        <p>{count} visible {count === 1 ? "mesh" : "meshes"} for 3D export</p>
+        <p className="lm-muted">Mesh exports bake modifiers and omit rigs, parenting, lights and cameras. GLB and glTF include basic materials, base and normal maps and object keys. Smooth easing becomes linear. Procedural nodes are omitted.</p>
+        <p className="lm-muted">OBJ, STL and PLY omit textures and animation. STL also drops UVs. OBJ has no companion MTL.</p>
+        {failure && <p role="alert">{failure}</p>}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           <button type="button" className="lm-chip" onClick={() => saveProject(s.doc)}><Download size={14} /> Lumen project</button>
-          <button type="button" className="lm-chip" onClick={() => run(() => exportGLTF(s.doc, true))}>GLB</button>
-          <button type="button" className="lm-chip" onClick={() => run(() => exportGLTF(s.doc, false))}>glTF</button>
-          <button type="button" className="lm-chip" onClick={() => run(() => exportOBJ(s.doc))}>OBJ</button>
-          <button type="button" className="lm-chip" onClick={() => run(() => exportSTL(s.doc))}>STL</button>
-          <button type="button" className="lm-chip" onClick={() => run(() => exportPLY(s.doc))}>PLY</button>
+          <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportGLTF(s.doc, true, ids))}>GLB</button>
+          <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportGLTF(s.doc, false, ids))}>glTF</button>
+          <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportOBJ(s.doc, ids))}>OBJ</button>
+          <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportSTL(s.doc, ids))}>STL</button>
+          <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportPLY(s.doc, ids))}>PLY</button>
           <button type="button" className="lm-chip" onClick={() => view.current?.capturePNG(2)}>PNG render</button>
         </div>
       </div>
@@ -1259,7 +1269,7 @@ function installDrop() {
     const file = e.dataTransfer?.files?.[0];
     if (!file) return;
     const st = useLumen.getState();
-    if (file.name.endsWith(".json")) {
+    if (/\.(json|lumen)$/i.test(file.name)) {
       try {
         st.loadDoc(parseProject(await file.text()), "Opened project.");
       } catch (err) {
@@ -1268,14 +1278,19 @@ function installDrop() {
       return;
     }
     try {
-      const imported = await importFile(file);
-      st.beginChange();
-      const doc = st.doc;
+      const imported = await importFile(file, st.doc.settings.fps);
+      const current = useLumen.getState();
+      if (current.doc !== st.doc) throw Error("The scene changed while importing. Please retry.");
+      current.beginChange();
+      const doc = current.doc;
+      for (const obj of imported.objects) {
+        for (const key of obj.keyframes) doc.settings.frameEnd = Math.max(doc.settings.frameEnd, key.frame);
+      }
       Object.assign(doc.geometries, imported.geometries);
       doc.materials.push(...imported.materials);
       doc.objects.push(...imported.objects);
       useLumen.setState({
-        revision: st.revision + 1,
+        revision: current.revision + 1,
         status: imported.note,
         activeId: imported.objects[0]?.id ?? st.activeId,
         selectedIds: imported.objects.map((o) => o.id),
