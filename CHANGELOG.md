@@ -1,5 +1,9 @@
 # Lumen release history
 
+## 2.0.1 Infinite viewport grid
+
+- ✅ The ground grid extends to the horizon as you pan and zoom in perspective and orthographic views. Fine lines fade into larger intervals while snapping stays at the chosen spacing.
+
 ## 2.0.0 Signature
 
 ### Workspaces

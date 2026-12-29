@@ -1,3 +1,4 @@
+import { createInfiniteGrid } from "./infiniteGrid";
 import {dimensionOverlay} from "./guides";
 import {motionView} from "./motionView";
 import {assignWeight} from "./skin";
@@ -120,8 +121,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   workKey.position.set(4, 8, 5);
   scene.add(workKey);
 
-  const grid = new THREE.GridHelper(24, 24, 0xc46a1a, 0x3a3a3a);
-  grid.position.y = 0;
+  const grid = createInfiniteGrid();
   scene.add(grid);
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(80, 80),
@@ -390,7 +390,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     const state = useLumen.getState();
     applyCameraMode(state.ortho);
     cursor.position.set(...state.doc.cursor);
-    grid.scale.setScalar(state.gridSize);
+    grid.material.uniforms.spacing.value = state.gridSize;
     grid.visible = state.showGrid;
     renderer.toneMappingExposure = state.exposure;
     cursor.visible = true;
@@ -1739,6 +1739,8 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       ro.disconnect();
       renderer.setAnimationLoop(null);
       guides.clear();
+      grid.geometry.dispose();
+      grid.material.dispose();
       dimensions.dispose();
       renderer.dispose();
       marquee.remove();
