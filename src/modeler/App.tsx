@@ -1,3 +1,4 @@
+import { version } from "../../package.json";
 import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -270,6 +271,7 @@ export function ModelerApp() {
           <div className="lm-brand">
             <span className="lm-mark" />
             Lumen
+            <small className="lm-version">v{version}</small>
           </div>
           <BarMenuButton id="file" label="File" open={menuOpen} onToggle={toggleMenu}>
             <MenuItem label="New scene" onClick={() => { closeMenu(); if (window.confirm("Start a new scene? The last autosave is still available if this session closes uncleanly.")) s.newScene(); }} />
@@ -461,7 +463,7 @@ export function ModelerApp() {
         <div className="lm-overlay">
           <div className="lm-dialog">
             <h2>Make a 3D shape without the Blender maze</h2>
-            <p className="lm-muted">Lumen is a browser modeler. You can select, extrude, sculpt, shade, animate, and export. It is not a full Blender clone — limitations are listed under Learn.</p>
+            <p className="lm-muted">Lumen v{version} is a browser modeler. You can select, extrude, sculpt, shade, animate, and export. It is not a full Blender clone — limitations are listed under Learn.</p>
             <ol>
               <li>Drag empty space to orbit. Scroll to zoom. The corner gizmo jumps to front, side, and top.</li>
               <li>Click the cube, switch to Edit, choose Extrude, and drag a face.</li>
