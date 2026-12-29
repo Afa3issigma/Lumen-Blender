@@ -3,7 +3,7 @@ import {objectMatrixElements} from "./evaluate";
 import {ancestors} from "./hierarchy";
 import { create } from "zustand";
 import * as THREE from "three";
-import { upsertKey } from "./anim";
+import { limitRotation, upsertKey } from "./anim";
 import { evaluateMesh, nearestBoneWeights } from "./evaluate";
 import {
   edgeList,
@@ -76,6 +76,7 @@ export type LumenState = {
   blenderKeys: boolean;
   brush: Brush;
   dynamic:boolean;detailSize:number;mirrorAxis:0|1|2;falloff:number;
+  weightBrush?:{obj:string;joint:string;weight:number;radius:number};
   paint:boolean;
   ink:string;
   paintRadius:number;
@@ -96,7 +97,7 @@ export type LumenState = {
   selEdges: [number, number][];
   selFaces: number[];
   frame: number;
-  playing: boolean;
+  playing: boolean; preview:boolean; motionPath:boolean; onion:boolean; shot?:string;
   loopAnim: boolean;
   cutRatio: number;
   speed: number;
@@ -154,7 +155,7 @@ export type LumenState = {
   applyQuads: () => void;
   applyRip: () => void;
   moveSelection: (delta: Vec3, transient?: boolean) => void;
-  editDoc:(recipe:(doc:Doc)=>void,status:string)=>void;
+  editDoc:(recipe:(doc:Doc)=>void,status?:string)=>void;
   editMesh:(recipe:(mesh:PolyMesh)=>PolyMesh,status:string)=>void;
   beginChange: () => void;
   writeMesh: (mesh: PolyMesh) => void;
@@ -325,6 +326,8 @@ export const useLumen = create<LumenState>((set, get) => {
       }
       const liveIds=new Set(next.objects.map(o=>o.id));
       for(const obj of next.objects){
+        if(obj.shapes?.some(x=>x.delta.length!==next.geometries[obj.geometryId!]?.mesh.pos.length))throw Error("Remove shape keys before changing vertex count.");
+        if(obj.cache && obj.cache.rev!==next.geometries[obj.geometryId!]?.rev)throw Error("Clear the simulation cache before editing geometry.");
         if(obj.skin && obj.armatureId){
           if(!liveIds.has(obj.armatureId))throw Error("Detach the bound mesh before deleting its armature.");
           if(obj.skin.length*3!==next.geometries[obj.geometryId!].mesh.pos.length)throw Error("Detach the skin before changing vertex count.");
@@ -340,7 +343,7 @@ export const useLumen = create<LumenState>((set, get) => {
       return;
     }
     set({
-      doc: next,
+      doc: next, preview:false,playing:false,
       past: [...get().past, snap].slice(-32),
       future: [],
       revision: get().revision + 1,
@@ -393,7 +396,7 @@ export const useLumen = create<LumenState>((set, get) => {
     selEdges: [],
     selFaces: [],
     frame: 1,
-    playing: false,
+    playing: false, preview:false,motionPath:false,onion:false,
     loopAnim: true, cutRatio:0.5, speed: 1, exposure: 1.05, showGrid: true, isolated: null,
     paletteOpen: false,
     menu: null,
@@ -418,7 +421,7 @@ export const useLumen = create<LumenState>((set, get) => {
       if (past.length === 0) return;
       const prev = past[past.length - 1];
       set({
-        doc: prev,
+        doc: prev,preview:false,playing:false,
         past: past.slice(0, -1),
         future: [cloneDoc(doc), ...future].slice(0, 32),
         revision: get().revision + 1,
@@ -433,7 +436,7 @@ export const useLumen = create<LumenState>((set, get) => {
       if (future.length === 0) return;
       const next = future[0];
       set({
-        doc: next,
+        doc: next,preview:false,playing:false,
         future: future.slice(1),
         past: [...past, cloneDoc(doc)].slice(-32),
         revision: get().revision + 1,
@@ -612,6 +615,7 @@ export const useLumen = create<LumenState>((set, get) => {
             const geoId = uid("geo");
             doc.geometries[geoId] = { mesh: cloneMesh(doc.geometries[src.geometryId].mesh), rev: 1 };
             copy.geometryId = geoId;
+            if(copy.cache)copy.cache.rev=1;
           }
           doc.objects.push(copy);
           created.push(copy.id);
@@ -926,6 +930,7 @@ export const useLumen = create<LumenState>((set, get) => {
       if (!obj) throw new Error("Select an object to keyframe.");
       const frame = Math.round(get().frame);
       const key: Keyframe = { frame, position: [...obj.position], rotation: [...obj.rotation], scale: [...obj.scale] };
+      if(obj.shapes?.length) key.shapes=Object.fromEntries(obj.shapes.map(x=>[x.id,x.weight]));
       obj.keyframes = upsertKey(obj.keyframes, key);
       for(const bone of obj.bones ?? []) obj.keyframes=upsertKey(obj.keyframes,{frame,boneId:bone.id,boneRotation:[...bone.rotation]});
     }, "Keyframe added for location, rotation, and scale."),
@@ -939,7 +944,7 @@ export const useLumen = create<LumenState>((set, get) => {
       const apply = (doc: Doc) => {
         for (const obj of doc.objects) {
           const bone = obj.bones?.find((b) => b.id === boneId);
-          if (bone) bone.rotation = [...rotation];
+          if (bone) bone.rotation = limitRotation(rotation,bone.limits);
         }
       };
       if (transient) {
@@ -959,10 +964,10 @@ export const useLumen = create<LumenState>((set, get) => {
         for(const k of o.keyframes) doc.settings.frameEnd=Math.max(doc.settings.frameEnd,k.frame);
       }
     },"Switched animation clip."),
-    setFrame: (frame) => set({ frame }),
+    setFrame: (frame) => set({ frame, preview:true }),
     loadDoc: (doc, message) => set({
       doc,
-      past: [], isolated: null, playing:false, frame:1, selVerts:[], selEdges:[], selFaces:[],
+      past: [], isolated: null, playing:false, preview:false, shot:undefined, frame:1, selVerts:[], selEdges:[], selFaces:[],
       future: [],
       revision: get().revision + 1,
       selectedIds: [],
@@ -972,7 +977,7 @@ export const useLumen = create<LumenState>((set, get) => {
     }),
     newScene: () => set({
       doc: defaultDoc(),
-      past: [], isolated: null, playing:false, frame:1, selVerts:[], selEdges:[], selFaces:[],
+      past: [], isolated: null, playing:false, preview:false, shot:undefined, frame:1, selVerts:[], selEdges:[], selFaces:[],
       future: [],
       revision: get().revision + 1,
       selectedIds: [],

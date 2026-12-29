@@ -1,3 +1,5 @@
+import {MotionTools} from "./MotionTools";
+import { Timeline } from "./Timeline";
 import {Sculpt} from "./Sculpt";
 import {Surface,ShaderEditor,ReferencePlane} from "./Surface";
 import {Modeling,GeometryEditor} from "./Modeling";
@@ -27,9 +29,9 @@ import {
   Lightbulb,
   MousePointer2,
   Move,
-  Pause,
+
   Pill,
-  Play,
+
   Redo2,
   RotateCw,
   Scissors,
@@ -118,6 +120,7 @@ type ViewportApi = ReturnType<typeof createViewport>;
 type BarMenu = "file" | "edit" | "add" | "view" | "select";
 
 function applyWorkspace(id: Workspace) {
+  useLumen.getState().patchUi({preview:false,playing:false});
   const st = useLumen.getState();
   if (id === "layout") st.patchUi({ workspace: id, mode: "object", rightTab: "scene", timelineOpen: false });
   if (id === "modeling") st.patchUi({ workspace: id, mode: "edit", tool: "select", elem: "face", rightTab: "props" });
@@ -404,7 +407,7 @@ export function ModelerApp() {
             <select title="Shading" value={s.shading} onChange={(e) => s.patchUi({ shading: e.target.value as Shading })}>
               {SHADINGS.map((mode) => <option key={mode} value={mode}>{mode[0].toUpperCase() + mode.slice(1)}</option>)}
             </select>
-            <button type="button" className={s.timelineOpen ? "on" : ""} onClick={() => s.patchUi({ timelineOpen: !s.timelineOpen })}>Timeline</button>
+            <button type="button" className={s.timelineOpen ? "on" : ""} onClick={() => s.patchUi({ timelineOpen: !s.timelineOpen,preview:false,playing:false })}>Timeline</button>
             <button type="button" onClick={() => viewRef.current?.frameSelection()}>Frame</button>
           </div>
           <div className="lm-view">
@@ -424,7 +427,7 @@ export function ModelerApp() {
               <span />
             </div>
           </div>
-          {s.timelineOpen && <Timeline onPlay={() => s.patchUi({ playing: !s.playing })} />}
+          {s.timelineOpen && <Timeline />}
         </div>
         <div className="lm-resizer" onPointerDown={(e) => dragWidth(e, sideW, setSideW)} />
         <aside className={`lm-side ${s.sideOpen ? "open" : ""}`}>
@@ -656,6 +659,7 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
           <input className="lm-field" type="number" step="0.005" value={obj.aperture ?? 0} onChange={(e) => patchCamera(obj.id, { aperture: Number(e.target.value) })} />
         </Fold>
       )}
+      <MotionTools key={obj.id} o={obj}/>
       {obj.jointBinding && <Fold title="Imported skin">
         <p className="lm-muted">{obj.jointBinding.joints.length} joints · Select a joint to edit its local transform. Edit mode shows the rest mesh.</p>
         <select className="lm-field" value="" onChange={e=>s.selectOnly(e.target.value)}>
@@ -982,69 +986,6 @@ function LearnPanel() {
   );
 }
 
-function Timeline({ onPlay }: { onPlay: () => void }) {
-  const s = useLumen();
-  const obj = s.doc.objects.find((o) => o.id === s.activeId);
-  const start = s.doc.settings.frameStart;
-  const end = s.doc.settings.frameEnd;
-  return (
-    <div className="lm-time" style={{ height: 150 }}>
-      <div className="lm-time-bar">
-        <button type="button" className="lm-iconbtn" onClick={onPlay}>{s.playing ? <Pause size={14} /> : <Play size={14} />}</button>
-        {obj?.clipName && <select className="lm-field" aria-label="Animation clip" value={obj.clipName} onChange={e=>s.switchClip(e.target.value)}>
-          {[obj.clipName,...(obj.otherClips??[]).map(c=>c.name)].map(name=><option key={name}>{name}</option>)}
-        </select>}
-        <span className="lm-muted">{s.frame}</span>
-        <input style={{ flex: 1 }} type="range" min={start} max={end} value={s.frame} onChange={(e) => s.setFrame(Number(e.target.value))} />
-        <button type="button" className="lm-mini" onClick={s.addKeyframe}>Keyframe</button>
-        <button type="button" className="lm-mini" onClick={() => s.deleteKeyframe()}>Delete key</button>
-        <select aria-label="Playback speed" className="lm-field" value={s.speed} onChange={e=>s.patchUi({speed:Number(e.target.value)})}>{[0.25,0.5,1,1.5,2,4].map(n=><option key={n} value={n}>{n}×</option>)}</select>
-        <label className="lm-muted">fps</label>
-        <input className="lm-field" style={{ width: 64 }} type="number" value={s.doc.settings.fps} onChange={(e) => {
-          s.doc.settings.fps = Math.max(1, Math.min(240, Number(e.target.value)));
-          useLumen.setState({ revision: s.revision + 1 });
-        }} />
-        <label className="lm-row"><input type="checkbox" checked={s.loopAnim} onChange={(e) => s.patchUi({ loopAnim: e.target.checked })} /> Loop</label>
-      </div>
-      <div className="lm-time-body">
-        <div className="lm-keys">
-          {obj?.keyframes.filter((k) => !k.boneId).map((k) => (
-            <button key={k.frame} type="button" className="lm-key" style={{ left: `${((k.frame - start) / (end - start)) * 100}%` }} title={`Frame ${k.frame}`} onClick={() => s.setFrame(k.frame)} />
-          ))}
-        </div>
-        <Graph />
-      </div>
-    </div>
-  );
-}
-
-function Graph() {
-  const s = useLumen();
-  const ref = useRef<HTMLCanvasElement>(null);
-  const obj = s.doc.objects.find((o) => o.id === s.activeId);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = "#3a3a3a";
-    ctx.strokeRect(0, 0, canvas.width, canvas.height);
-    const keys = obj?.keyframes.filter((k) => k.position) ?? [];
-    const colors = ["#e87d0d", "#8fce6a", "#d7d2c8"];
-    for (const k of keys) {
-      const x = ((k.frame - s.doc.settings.frameStart) / (s.doc.settings.frameEnd - s.doc.settings.frameStart)) * canvas.width;
-      (k.position ?? [0, 0, 0]).forEach((v, axis) => {
-        ctx.fillStyle = colors[axis];
-        ctx.beginPath();
-        ctx.arc(x, canvas.height / 2 - v * 12, 3, 0, Math.PI * 2);
-        ctx.fill();
-      });
-    }
-  }, [obj, s.frame, s.revision, s.doc.settings]);
-  return <canvas ref={ref} className="lm-graph" width={640} height={90} />;
-}
-
 function AddDialog({ onClose }: { onClose: () => void }) {
   const s = useLumen();
   return (
@@ -1100,7 +1041,7 @@ function ExportDialog({ view, onClose }: { view: RefObject<ViewportApi | null>; 
         <p className="lm-muted">Save a .lumen project to keep the whole scene editable. PNG captures the viewport.</p>
         <label><input type="checkbox" checked={onlySelected} onChange={e => setOnlySelected(e.target.checked)} /> Selected meshes only</label>
         <p>{count} visible {count === 1 ? "mesh" : "meshes"} for 3D export</p>
-        <p className="lm-muted">Mesh exports omit lights and cameras. GLB and glTF support four joint influences per vertex, preserve parenting and include basic materials, base and normal maps and object keys. Smooth easing becomes linear. Procedural base color is baked.</p>
+        <p className="lm-muted">Mesh exports omit lights and cameras. GLB and glTF support four joint influences per vertex, preserve parenting and include basic materials, base and normal maps and object keys. Eased tracks are sampled at project fps. Shape sliders export at their current edit values. Vertex caches and audio are omitted. Procedural base color is baked.</p>
         <p className="lm-muted">OBJ, STL and PLY bake static poses, flatten parenting and omit textures and animation. STL also drops UVs. OBJ has no companion MTL.</p>
         {failure && <p role="alert">{failure}</p>}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>

@@ -59,9 +59,13 @@ export type Keyframe = {
   scale?: Vec3;
   boneId?: string;
   boneRotation?: Vec3;
+  ease?: Interp | [number, number];
+  shapes?: Record<string,number>;
 };
 
+export type BodySettings = { type:"box"|"sphere"|"static"|"cloth"|"soft"; mass:number; bounce:number; velocity:Vec3; pins?:number[]; tether?:string };
 export type Bone = {
+  limits?: {min: Vec3;max: Vec3};
   id: string;
   name: string;
   parentId: string | null;
@@ -142,6 +146,10 @@ export type SceneObject = {
   smooth: boolean;
   normalWeight?: number;
   keyframes: Keyframe[];
+  body?: BodySettings;
+  poses?: {name:string; rotations:Record<string,Vec3>}[];
+  shapes?: {id:string;name:string;weight:number;delta:number[]}[];
+  cache?: {start:number; frames:number[][]; rev:number; clip:string};
   clipName?: string;
   otherClips?: {name:string; keys:Keyframe[]}[];
   primitive?: PrimitiveSpec | null;
@@ -166,6 +174,7 @@ export type DocSettings = {
   frameStart: number;
   frameEnd: number;
   interp: Interp;
+  gravity?:number; wind?:Vec3; floor?:number;
 };
 
 export type Doc = {

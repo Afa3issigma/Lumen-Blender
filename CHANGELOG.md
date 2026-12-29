@@ -1,5 +1,32 @@
 # Lumen release history
 
+## 1.5.0 Motion
+
+### Animation workspace
+
+- ✅ **Dope sheet** — Scrub to preview the scene. Use **Use pose** to copy the selected object's sampled transforms, shapes and bone rotations into the edit pose, or **Exit preview** to return without changing the scene. Drag a diamond to move a whole pose. Shift-drag copies it. Occupied frames are protected.
+- ✅ **Graph** — Select a transform axis or bone, click a key, and edit its numeric value. Rotations use radians. Outgoing easing applies to the selected transform or bone key. Custom easing uses two cubic Bézier control values at one-third and two-thirds of the interval.
+- ✅ **Clips** — Create or duplicate an action on the selected object. Add clips as strips and set their start, duration and fade-in in frames. Later strips blend over earlier strips. Give the mix a new name and bake it to editable keys before switching objects or leaving the timeline. Strip arrangements are temporary.
+- ✅ **Playback** — Choose a camera, change the end frame, fps, speed and looping, or load a local audio guide. Audio starts at the first frame and lasts only for the current timeline session. Motion paths show the selected origin in world space. Onion outlines show its current geometry at transforms five frames before and after the playhead.
+- ✅ **Constraints** — In Object → Bake constraints, choose a target to copy position, aim the local negative Z axis, or follow the first Bézier path node. These operations bake a new clip on an unparented object.
+
+### Rigging
+
+- ✅ **Rig & poses** — Select a native armature, choose a tip and set a target in rig coordinates. Solve IK and record the result with Keyframe. Joint limits use local XYZ radians. Save poses in the project. Skeleton tools add child bones, mirror a branch across X, save templates in this browser, and transfer rotation keys between matching bone names.
+- ✅ **Weight painting** — On a bound mesh, use Edit → Vert → Paint weights. Drag across rest vertices to set the selected influence. The brush reaches through thin surfaces. Blue is zero and red is full weight. One undo restores the stroke.
+- ✅ **Clothing and expressions** — Transfer weights from the closest triangles of a skinned mesh with matching rest transforms. Capture shape keys from meshes with matching local vertex order and faces. Animate facial expressions or other shapes using the sliders and Keyframe.
+
+### Simulation
+
+- ✅ **Physics** — Assign rigid boxes, spheres, static boxes, cloth or soft bodies in Object → Physics. Set gravity, floor, wind, velocity, mass and bounce. Tether two rigid bodies at their initial distance. Pin selected vertices for cloth and soft bodies. Bake from the edit pose in a background worker and scrub to preview.
+- ✅ **Particles & fur** — Generate a seeded burst or a small fluid simulation using particle density relaxation. These use wind, gravity and the floor. Generate tapered strands as a separate editable child mesh on the rest surface.
+
+### Limits and file handling
+
+Rigid simulations use base mesh bounds and produce editable clips. Cloth and soft bodies use particle networks with rigid and floor contacts, without self-collision. Use unparented, unskinned meshes. Baking replaces their vertex caches. Clear a cache before editing the base geometry. The solver limits deformable meshes to 1,600 vertices and 150,000 vertex frames. Particle effects support 216 particles and 25,000 particle frames. Fluid output is a particle mesh.
+
+Save a **.lumen** project for editable rig settings, poses, shape keys and caches. GLB and glTF preserve additional native bone clips and sample eased tracks at project fps. Mesh exports omit cameras, vertex caches and audio, and capture shape sliders at their edit values. Save the project before exporting.
+
 ## 1.4.0 Creation
 
 - ✅ **Modeling** — In Edit → Edge, Shift-click to toggle edges. Orange shows selection and red shows unselected UV seams. The Object panel measures selected edges or the distance between two vertices. Slide along quad strips, bridge two equal-size open boundary loops with twist, or cut at a local axis offset.

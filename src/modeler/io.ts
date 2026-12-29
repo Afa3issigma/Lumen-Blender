@@ -1,3 +1,4 @@
+import {exportChannel} from "./anim";
 import { readBinding, validateBinding, exportDocument, skinnedNode } from "./skin";
 import { ancestors } from "./hierarchy";
 import * as THREE from "three";
@@ -206,7 +207,7 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[])
         const tracks = clips.get(clip.name) ?? [];
         clips.set(clip.name, tracks);
         for (const channel of ["position", "rotation", "scale"] as const) {
-          const keys = clip.keys.filter((k) => !k.boneId && k[channel]).sort((a, b) => a.frame - b.frame);
+          let keys = clip.keys.filter((k) => !k.boneId && k[channel]).sort((a, b) => a.frame - b.frame);
           if (!keys.length) continue;
           if (
             !(doc.settings.fps > 0 && Number.isFinite(doc.settings.fps)) ||
@@ -219,8 +220,10 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[])
           ) {
             throw Error(obj.name + " has invalid keyframes or frame rate.");
           }
+          const track=exportChannel(keys,channel,doc.settings.interp);
+          keys=track.keys;
           const times = keys.map((k) => (k.frame - 1) / doc.settings.fps);
-          const mode = doc.settings.interp === "constant" ? THREE.InterpolateDiscrete : THREE.InterpolateLinear;
+          const mode = track.step ? THREE.InterpolateDiscrete : THREE.InterpolateLinear;
           tracks.push(
             channel === "rotation"
               ? new THREE.QuaternionKeyframeTrack(

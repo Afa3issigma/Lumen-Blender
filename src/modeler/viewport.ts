@@ -1,3 +1,5 @@
+import {motionView} from "./motionView";
+import {assignWeight} from "./skin";
 import {refine} from "./detail";
 import {laplacianSmooth} from "./mesh";
 import {ancestors} from "./hierarchy";
@@ -130,6 +132,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
 
   const content = new THREE.Group();
   scene.add(content);
+  const guides=motionView(scene);
   const overlay = new THREE.Group();
   scene.add(overlay);
 
@@ -405,7 +408,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       }
       entry.group.visible = obj.visible && !ancestors(obj,hierarchy).some(p=>!p.visible);
       const inView = !state.isolated || state.isolated.includes(obj.id);
-      const pose = state.playing ? sampleObject(obj, state.frame, state.doc.settings.interp) : null;
+      const pose = (state.playing||state.preview) ? sampleObject(obj, state.frame, state.doc.settings.interp) : null;
       if (!gizmoDrag || obj.id !== state.activeId) {
         const p = pose?.position ?? obj.position;
         const r = pose?.rotation ?? obj.rotation;
@@ -425,14 +428,14 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const useEval = state.mode === "object" || state.mode === "material" || (state.mode === "edit" && state.previewMods && !stroke);
       let poly = asset.mesh;
       const arm = obj.armatureId ? hierarchy.get(obj.armatureId) : undefined;
-      const boneRot = arm && state.playing ? sampleObject(arm,state.frame,state.doc.settings.interp).boneRot : undefined;
+      const boneRot = arm && (state.playing||state.preview) ? sampleObject(arm,state.frame,state.doc.settings.interp).boneRot : undefined;
       const posed = arm?.bones?.map(b=>({...b,rotation:boneRot?.[b.id] ?? b.rotation}));
-      const evalKey = JSON.stringify([obj.geometryId,asset.rev,obj.normalWeight,useEval,obj.modifiers,obj.modifiers.some(m=>m.targetId)?state.revision:0,posed,obj.jointBinding ? [state.revision,state.playing?state.frame:null] : null]);
-      if (useEval && (obj.modifiers.length || posed || obj.jointBinding)) {
+      const evalKey = JSON.stringify([obj.geometryId,asset.rev,obj.normalWeight,useEval,obj.modifiers,obj.modifiers.some(m=>m.targetId)?state.revision:0,posed,obj.jointBinding||obj.cache||obj.shapes?.length ? [state.revision,(state.playing||state.preview)?state.frame:null] : null]);
+      if (useEval && (obj.modifiers.length || posed || obj.jointBinding || obj.cache || obj.shapes?.length)) {
         if (entry.evalKey !== evalKey) {
           entry.evalKey=evalKey;
           try {
-            entry.evalPoly = evaluateMesh(obj, state.doc,{posed,frame:state.playing?state.frame:undefined});
+            entry.evalPoly = evaluateMesh(obj, state.doc,{posed,frame:(state.playing||state.preview)?state.frame:undefined});
           } catch (err) {
             entry.evalPoly = asset.mesh;
             state.setError(err instanceof Error ? err.message : "Modifier failed");
@@ -474,6 +477,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       if (entry.helper && obj.kind === "empty") entry.helper.visible = !state.isolated || state.isolated.includes(obj.id);
     }
     content.updateMatrixWorld(true);
+    guides.sync(state,entries.get(state.activeId??"")?.mesh);
     syncOverlay(state);
     syncGizmo(state);
     dirty = true;
@@ -485,7 +489,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       entry.helper = undefined;
       return;
     }
-    const pose = state.playing ? sampleObject(obj, state.frame, state.doc.settings.interp) : null;
+    const pose = (state.playing||state.preview) ? sampleObject(obj, state.frame, state.doc.settings.interp) : null;
     const boneKey = obj.bones?.map((b) => {
       const r = pose?.boneRot[b.id] ?? b.rotation;
       return `${b.id}:${r.join(",")}:${b.head.join(",")}:${b.tail.join(",")}`;
@@ -691,7 +695,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
 
   function syncGizmo(state: LumenState) {
     const tool = state.tool;
-    const show = !state.playing && (tool === "move" || tool === "rotate" || tool === "scale") && (state.mode === "object" || (state.mode === "edit" && state.selVerts.length > 0));
+    const show = !state.playing && !state.preview && !state.weightBrush && (tool === "move" || tool === "rotate" || tool === "scale") && (state.mode === "object" || (state.mode === "edit" && state.selVerts.length > 0));
     const obj = state.doc.objects.find((o) => o.id === state.activeId);
     if (!show || !obj || obj.locked) {
       transform.detach();
@@ -1117,6 +1121,18 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     stroke.material.map=stroke.prior;stroke.material.needsUpdate=true;stroke.tex.dispose();dirty=true;
     if(save)useLumen.getState().updateMaterial(stroke.id,{mapUrl:stroke.ctx.canvas.toDataURL(),color:stroke.prior?("#"+stroke.material.color.getHexString()):"#ffffff",useNodes:false});
   }
+  let weightStroke:{pointer:number; brush:NonNullable<LumenState["weightBrush"]>;vertices:Set<number>}|undefined;
+  function weightDab(hit:THREE.Intersection|null){
+    const w=weightStroke;if(!w||!hit||hit.object!==entries.get(w.brush.obj)?.mesh)return;
+    const state=useLumen.getState(),o=state.doc.objects.find(x=>x.id===w.brush.obj);
+    if(!o?.geometryId)return;
+    const pos=state.doc.geometries[o.geometryId].mesh.pos;
+    const point=hit.object.worldToLocal(hit.point.clone()),v=new THREE.Vector3();
+    for(let i=0;i<pos.length;i+=3)if(v.fromArray(pos,i).distanceTo(point)<=w.brush.radius){
+      w.vertices.add(i/3);guides.paint(i/3,w.brush.weight);
+    }
+    dirty=true;
+  }
   function onPointerDown(ev: PointerEvent) {
     if (transform.dragging || transform.axis) return;
     if (ev.button === 1 || (ev.button === 0 && ev.altKey)) {
@@ -1126,6 +1142,10 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     if (ev.button !== 0) return;
     const state = useLumen.getState();
     const hit = pick(ev);
+    if(state.weightBrush && state.weightBrush.obj===state.activeId&&state.mode==="edit"&&state.elem==="vert"){
+      weightStroke={pointer:ev.pointerId,brush:state.weightBrush,vertices:new Set()};
+      orbit.enabled=false;canvas.setPointerCapture(ev.pointerId);weightDab(hit);return;
+    }
     if(state.paint && state.mode==="material"){
       ev.stopPropagation();
       const obj=state.doc.objects.find(o=>o.id===state.activeId);
@@ -1193,6 +1213,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   }
 
   function onPointerMove(ev: PointerEvent) {
+    if(weightStroke?.pointer===ev.pointerId){weightDab(pick(ev));return;}
     if(paintStroke?.pointer===ev.pointerId){if(!useLumen.getState().stamp)dab(pick(ev));return;}
     if (navDrag && ev.pointerId === activePointer) {
       const dx = ev.clientX - navDrag.x;
@@ -1308,6 +1329,16 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   }
 
   function onPointerUp(ev: PointerEvent) {
+    if(weightStroke?.pointer===ev.pointerId){
+      const {vertices,brush}=weightStroke;weightStroke=undefined;orbit.enabled=true;guides.invalidate();
+      const s=useLumen.getState();
+      if(!vertices.size||ev.type==="pointercancel"){s.setStatus("No vertices painted. Adjust the brush radius.");return;}
+      s.editDoc(doc=>{
+        const o=doc.objects.find(o=>o.id===brush.obj)!;
+        const joints=o.jointBinding?.joints??doc.objects.find(a=>a.id===o.armatureId)?.bones?.map(b=>b.id)??[];
+        assignWeight(o,joints,[...vertices],brush.joint,brush.weight);
+      },"Painted "+vertices.size+" vertices.");return;
+    }
     if(paintStroke?.pointer===ev.pointerId){endPaint(ev.type==="pointerup");return;}
     if (navDrag && ev.pointerId === activePointer) {
       navDrag = null;
@@ -1390,7 +1421,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   canvas.addEventListener("pointerdown", onPointerDown, true);
   canvas.addEventListener("pointermove", onPointerMove, true);
   canvas.addEventListener("pointerup", onPointerUp, true);
-  canvas.addEventListener("pointercancel",()=>endPaint(false),true);
+  canvas.addEventListener("pointercancel",e=>{if(weightStroke)onPointerUp(e);else endPaint(false)},true);
   canvas.addEventListener("contextmenu", (ev) => {
     ev.preventDefault();
     const state = useLumen.getState();
@@ -1442,6 +1473,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   const unsub = useLumen.subscribe(() => sync());
   sync();
 
+  const shotCamera=new THREE.PerspectiveCamera(45,1,.01,10000);
   let previousTime = performance.now();
   let acc = 0;
   renderer.setAnimationLoop((time) => {
@@ -1476,8 +1508,24 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       lastFps = now;
       onStats({ fps, triangles: renderer.info.render.triangles, calls: renderer.info.render.calls });
     }
-    if (state.shading === "rendered") composer.render();
-    else renderer.render(scene, camera);
+    const shot=state.timelineOpen && (state.preview||state.playing) && state.shot
+      ? state.doc.objects.find(o=>o.id===state.shot&&o.kind==="camera") : undefined;
+    const rig=shot&&entries.get(shot.id);
+    if(shot&&rig){
+      rig.group.getWorldPosition(shotCamera.position);
+      rig.group.getWorldQuaternion(shotCamera.quaternion);
+      shotCamera.aspect=persp.aspect;shotCamera.fov=shot.fov??45;shotCamera.updateProjectionMatrix();
+      if(rig.helper)rig.helper.visible=false;
+    }
+    const view=rig?shotCamera:camera;
+    if (state.shading === "rendered"){
+      renderPass.camera=view;
+      (bokeh as unknown as {camera:THREE.Camera}).camera=view;
+      composer.render();
+      renderPass.camera=camera;
+      (bokeh as unknown as {camera:THREE.Camera}).camera=camera;
+    } else renderer.render(scene, view);
+    if(rig?.helper)rig.helper.visible=true;
     dirty = false;
   });
 
@@ -1622,6 +1670,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       unsub();
       ro.disconnect();
       renderer.setAnimationLoop(null);
+      guides.clear();
       renderer.dispose();
       marquee.remove();
       lassoSvg.remove();

@@ -355,3 +355,20 @@
 .lm-block input, .lm-block select { min-width:0; }
 .lm-graph { border-left:2px solid #d98432; padding-left:8px; }
 .lm-atlas { width:100%; aspect-ratio:1; background:#16191c center/100% 100%; touch-action:none; cursor:crosshair; }
+.lm-time.motion{height:min(212px,35vh);grid-template-rows:34px 34px minmax(0,1fr);min-width:0}
+.motion button,.motion select,.motion input:not([type=range],[type=checkbox]){color:#ddd;background:#383838;border:1px solid #171717;border-radius:4px;padding:3px 6px;font:inherit;max-width:140px}
+.motion input[type=number]{width:67px}
+.motion .on{background:#744320;color:#ffdeba}
+.motion label,.motion .strip{display:flex;align-items:center;white-space:nowrap;gap:5px}
+.motion .strip{margin-bottom:5px;overflow:auto}
+.motion .track{display:grid;grid-template-columns:115px 1fr;gap:12px;margin:0 10px 2px 0}
+.motion .track>button{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.motion .track>div{position:relative;cursor:crosshair;background:repeating-linear-gradient(90deg,#424242 0 1px,#1e1e1e 1px 10%)}
+.motion .track i{position:absolute;width:1px;height:100%;background:#fff}
+.motion .track .diamond{position:absolute;transform:translate(-50%,-50%) rotate(45deg);top:50%;width:11px;height:11px;background:#ff993d;cursor:grab;padding:0;border-radius:1px}
+.curves{width:100%;height:85px;background:#191919;display:block}
+.curves circle{cursor:pointer}
+.motion-tools input[type=number]{width:62px}
+.motion-tools select,.motion-tools input{max-width:100%}
+.motion-tools .lm-row{flex-wrap:wrap;margin:5px 0}
+.motion-tools .lm-chip{margin:2px}

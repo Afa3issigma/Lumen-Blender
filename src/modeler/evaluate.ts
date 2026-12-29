@@ -1,3 +1,4 @@
+import {sampleObject} from "./anim";
 import {deformBinding} from "./skin";
 import {ancestors} from "./hierarchy";
 import * as THREE from "three";
@@ -92,6 +93,19 @@ export function evaluateMesh(obj: SceneObject, doc: Doc, opts?: { skipBoolean?: 
   const asset = obj.geometryId ? doc.geometries[obj.geometryId] : undefined;
   if (!asset) return { pos: [], faces: [] };
   let mesh = cloneMesh(asset.mesh);
+  const frame=opts?.frame;
+  const cached=obj.cache;
+  if(cached && frame!==undefined && cached.clip===(obj.clipName??"Timeline") && cached.rev===asset.rev){
+    const pos=cached.frames[Math.max(0,Math.min(cached.frames.length-1,Math.round(frame-cached.start)))];
+    if(pos?.length===mesh.pos.length)mesh.pos=pos.slice();
+  }
+  if(obj.shapes?.length){
+    const weights=frame===undefined?{}:sampleObject(obj,frame,doc.settings.interp).shapes;
+    for(const shape of obj.shapes){
+      const w=weights[shape.id]??shape.weight;
+      if(w && shape.delta.length===mesh.pos.length)for(let i=0;i<mesh.pos.length;i++)mesh.pos[i]+=w*shape.delta[i];
+    }
+  }
   if(opts?.applySkin!==false && obj.jointBinding) deformBinding(mesh,obj,doc,opts?.frame);
   if (opts?.applySkin !== false && obj.armatureId && obj.skin) {
     const arm = doc.objects.find((o) => o.id === obj.armatureId && o.kind === "armature");

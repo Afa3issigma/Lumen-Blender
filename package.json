@@ -1,6 +1,6 @@
 {
   "name": "lumen",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,6 +17,7 @@
     "@codemirror/theme-one-dark": "^6.1.3",
     "@codemirror/view": "^6.44.5",
     "@jitl/quickjs-singlefile-browser-release-sync": "^0.32.0",
+    "cannon-es": "^0.20.0",
     "codemirror": "^6.0.2",
     "lucide-react": "0.510.0",
     "quickjs-emscripten-core": "^0.32.0",

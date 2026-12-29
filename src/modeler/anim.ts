@@ -6,14 +6,15 @@ function lerp(a: number, b: number, t: number) {
 function lerp3(a: Vec3, b: Vec3, t: number): Vec3 {
   return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 }
-function ease(t: number, interp: Interp) {
+function ease(t: number, interp: NonNullable<Keyframe["ease"]>) {
+  if (Array.isArray(interp)) return 3 * t * (1 - t) * ((1 - t) * interp[0] + t * interp[1]) + t * t * t;
   if (interp === "constant") return 0;
   if (interp === "smooth") return t * t * (3 - 2 * t);
   return t;
 }
 
 function sampleChannel<T>(
-  keys: { frame: number; value: T }[],
+  keys: { frame: number; value: T; ease?: Keyframe["ease"] }[],
   frame: number,
   interp: Interp,
   mix: (a: T, b: T, t: number) => T,
@@ -23,49 +24,71 @@ function sampleChannel<T>(
   if (frame <= sorted[0].frame) return sorted[0].value;
   if (frame >= sorted[sorted.length - 1].frame) return sorted[sorted.length - 1].value;
   let i = 0;
-  while (i < sorted.length - 1 && sorted[i + 1].frame < frame) i++;
+  while (i < sorted.length - 1 && sorted[i + 1].frame <= frame) i++;
   const a = sorted[i];
   const b = sorted[i + 1];
   const span = b.frame - a.frame || 1;
-  const t = ease((frame - a.frame) / span, interp);
-  if (interp === "constant") return a.value;
+  const t = ease((frame - a.frame) / span, a.ease ?? interp);
+
   return mix(a.value, b.value, t);
 }
 
-export type Pose = { position?: Vec3; rotation?: Vec3; scale?: Vec3; boneRot: Record<string, Vec3> };
+export type Pose = {
+  shapes: Record<string, number>;
+  position?: Vec3;
+  rotation?: Vec3;
+  scale?: Vec3;
+  boneRot: Record<string, Vec3>;
+};
 
-export function sampleObject(obj: SceneObject, frame: number, interp: Interp): Pose {
+export function sampleObject(obj: SceneObject, frame: number, interp: Interp, transformOnly = false): Pose {
   const objKeys = obj.keyframes.filter((k) => !k.boneId);
   const position = sampleChannel(
-    objKeys.filter((k) => k.position).map((k) => ({ frame: k.frame, value: k.position! })),
+    objKeys.filter((k) => k.position).map((k) => ({ frame: k.frame, ease: k.ease, value: k.position! })),
     frame,
     interp,
     lerp3,
   );
   const rotation = sampleChannel(
-    objKeys.filter((k) => k.rotation).map((k) => ({ frame: k.frame, value: k.rotation! })),
+    objKeys.filter((k) => k.rotation).map((k) => ({ frame: k.frame, ease: k.ease, value: k.rotation! })),
     frame,
     interp,
     lerp3,
   );
   const scale = sampleChannel(
-    objKeys.filter((k) => k.scale).map((k) => ({ frame: k.frame, value: k.scale! })),
+    objKeys.filter((k) => k.scale).map((k) => ({ frame: k.frame, ease: k.ease, value: k.scale! })),
     frame,
     interp,
     lerp3,
   );
   const boneRot: Record<string, Vec3> = {};
+  if (transformOnly) return { position, rotation, scale, boneRot, shapes: {} };
   const boneIds = new Set(obj.keyframes.filter((k) => k.boneId && k.boneRotation).map((k) => k.boneId!));
   for (const id of boneIds) {
     const sampled = sampleChannel(
-      obj.keyframes.filter((k) => k.boneId === id && k.boneRotation).map((k) => ({ frame: k.frame, value: k.boneRotation! })),
+      obj.keyframes
+        .filter((k) => k.boneId === id && k.boneRotation)
+        .map((k) => ({ frame: k.frame, ease: k.ease, value: k.boneRotation! })),
       frame,
       interp,
       lerp3,
     );
     if (sampled) boneRot[id] = sampled;
   }
-  return { position, rotation, scale, boneRot };
+  const shapes: Record<string, number> = {};
+  for (const shape of obj.shapes ?? []) {
+    const v = sampleChannel(
+      objKeys
+        .filter((k) => k.shapes?.[shape.id] != null)
+        .map((k) => ({ frame: k.frame, ease: k.ease, value: k.shapes![shape.id] })),
+      frame,
+      interp,
+      lerp,
+    );
+    if (v !== undefined) shapes[shape.id] = v;
+  }
+  for (const b of obj.bones ?? []) if (boneRot[b.id]) boneRot[b.id] = limitRotation(boneRot[b.id], b.limits);
+  return { position, rotation, scale, boneRot, shapes };
 }
 
 export function upsertKey(keys: Keyframe[], next: Keyframe): Keyframe[] {
@@ -75,4 +98,29 @@ export function upsertKey(keys: Keyframe[], next: Keyframe): Keyframe[] {
   const copy = keys.slice();
   copy[idx] = merged;
   return copy;
+}
+
+export function limitRotation(rotation: Vec3, limits?: import("./types").Bone["limits"]): Vec3 {
+  return limits ? (rotation.map((n, i) => Math.min(limits.max[i], Math.max(limits.min[i], n))) as Vec3) : [...rotation];
+}
+
+// glTF offers one interpolation mode per track. Sample mixed modes and custom curves
+// at the project frame rate, leaving uniformly stepped or linear tracks sparse.
+export function exportChannel(keys: Keyframe[], channel: "position" | "rotation" | "scale", fallback: Interp) {
+  const segments = keys.slice(0, -1);
+  if (segments.every((k) => (k.ease ?? fallback) === "constant")) return { keys, step: true };
+  if (segments.every((k) => (k.ease ?? fallback) === "linear")) return { keys, step: false };
+  if (keys.at(-1)!.frame - keys[0].frame > 100000) throw Error("Shorten the animation before baking eased tracks.");
+  const sampled: Keyframe[] = [];
+  for (let i = 0; i < segments.length; i++) {
+    const a = keys[i],
+      b = keys[i + 1];
+    sampled.push(a);
+    for (let f = Math.floor(a.frame) + 1; f < b.frame; f++) {
+      const t = ease((f - a.frame) / (b.frame - a.frame), a.ease ?? fallback);
+      sampled.push({ frame: f, [channel]: lerp3(a[channel]!, b[channel]!, t) });
+    }
+  }
+  sampled.push(keys[keys.length - 1]);
+  return { keys: sampled, step: false };
 }

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { sampleObject } from "./anim";
+import { limitRotation,sampleObject } from "./anim";
 import { ancestors } from "./hierarchy";
 import type { Doc, JointBinding, SceneObject, Vec3 } from "./types";
 import { uid } from "./types";
@@ -121,6 +121,8 @@ export function exportDocument(doc: Doc, selected?: string[]): Doc {
       }
     }
     bones.forEach((b, i) => {
+      const boneKeys=(keys:SceneObject["keyframes"])=>keys.filter(k=>k.boneId===b.id&&k.boneRotation)
+        .map(k=>({frame:k.frame,rotation:limitRotation(k.boneRotation!,b.limits),ease:k.ease}));
       const parent = bones.findIndex((p) => p.id === b.parentId);
       const position: Vec3 = parent < 0 ? b.head : (b.head.map((n, j) => n - bones[parent].head[j]) as Vec3);
       binding.inverses.push(new THREE.Matrix4().makeTranslation(-b.head[0], -b.head[1], -b.head[2]).toArray());
@@ -136,9 +138,9 @@ export function exportDocument(doc: Doc, selected?: string[]): Doc {
         locked: false,
         modifiers: [],
         smooth: false,
-        keyframes: arm.keyframes
-          .filter((k) => k.boneId === b.id && k.boneRotation)
-          .map((k) => ({ frame: k.frame, rotation: k.boneRotation })),
+        clipName:arm.clipName,
+        keyframes: boneKeys(arm.keyframes),
+        otherClips:arm.otherClips?.map(c=>({name:c.name,keys:boneKeys(c.keys)})),
       });
     });
     objects[objects.indexOf(obj)] = { ...obj, skin: null, armatureId: null, jointBinding: binding };
