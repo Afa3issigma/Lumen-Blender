@@ -1,5 +1,19 @@
 # Lumen release history
 
+## 1.4.0 Creation
+
+- ✅ **Modeling** — In Edit → Edge, Shift-click to toggle edges. Orange shows selection and red shows unselected UV seams. The Object panel measures selected edges or the distance between two vertices. Slide along quad strips, bridge two equal-size open boundary loops with twist, or cut at a local axis offset.
+- ✅ **Modifiers** — Adjust bevel segments and profile, weight smooth normals by face area, or project onto a target with Shrinkwrap. Geometry nodes support branching, joining, editable Bézier tube paths, arrays and deformation. Choose node inputs and an output in the modifier panel.
+- ✅ **Sculpt** — Paint, erase and invert masks, mirror strokes, save brush presets, subdivide locally, switch between coarse and fine detail and adjust sculpt layer strength.
+- ✅ **UVs and paint** — Mark seams, run Smart unwrap, then drag, rotate or scale islands. Paint or stamp decals directly on a UV-mapped model. Painting updates the shared base color texture and bakes procedural color on the first stroke.
+- ✅ **Materials** — Import reference planes and physical texture maps. Use green for roughness and blue for metalness. Adjust clearcoat, IOR and iridescence, choose preview lighting, connect procedural nodes, bake color and save materials in this browser.
+
+### Limits
+
+Smart unwrap uses planar projections and grid packing. Check islands for distortion and overlaps before painting. Baking produces a color texture. Preview lighting does not change the rendered scene.
+
+Voxel remesh rebuilds closed meshes as quads and replaces UVs, seams and masks. Undo restores the old mesh. It does not generate animation-ready edge flow. Dynamic topology adds detail by subdivision. Multiresolution editing supports two levels. Save a .lumen project to retain editable nodes, sculpt layers and detail levels.
+
 ## 1.3.0
 
 - GLB and glTF imports keep joint hierarchies, inverse bind matrices, vertex weights and joint transform clips. Imported joints appear as editable scene objects. Use **Object → Imported skin** to select a joint.

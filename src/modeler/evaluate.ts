@@ -106,9 +106,10 @@ export function evaluateMesh(obj: SceneObject, doc: Doc, opts?: { skipBoolean?: 
     return transformMesh(world, inv.elements);
   };
   for (const mod of obj.modifiers) {
-    if (opts?.skipBoolean && mod.type === "boolean") continue;
+    if (opts?.skipBoolean && (mod.type === "boolean" || mod.type==="shrinkwrap")) continue;
     mesh = applyModifier(mod, mesh, resolve);
   }
+  if(obj.normalWeight!==undefined)mesh={...mesh,normalWeight:obj.normalWeight};
   return mesh;
 }
 

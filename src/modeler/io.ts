@@ -13,7 +13,7 @@ import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { evaluateMesh } from "./evaluate";
 import { embedImage, geometryToPoly, indexedGeometry } from "./interchange";
 import { validateMesh } from "./mesh";
-import { makeMaterial } from "./materials";
+import { bakeMaterial,makeMaterial } from "./materials";
 import type { Doc, Keyframe, SceneObject } from "./types";
 import { uid } from "./types";
 
@@ -104,15 +104,17 @@ export function saveProject(doc: Doc) {
 
 function materialFor(doc: Doc, obj: SceneObject): THREE.MeshStandardMaterial {
   const src = doc.materials.find((m) => m.id === obj.materialId) ?? doc.materials[0];
-  return new THREE.MeshStandardMaterial({
+  const baked=src?.useNodes?bakeMaterial(src):src;
+  return new THREE.MeshPhysicalMaterial({
+    clearcoat:src?.clearcoat??0,iridescence:src?.iridescence??0,ior:src?.ior??1.45,transmission:src?.transmission??0,
     name: src?.name ?? "Material",
     opacity: src?.opacity ?? 1,
     transparent: (src?.opacity ?? 1) < 1,
-    emissive: src?.emission ?? "#000000",
-    emissiveIntensity: src?.emissionIntensity ?? 0,
-    color: src?.color ?? "#cccccc",
-    roughness: src?.roughness ?? 0.6,
-    metalness: src?.metalness ?? 0,
+    emissive: baked?.emission ?? "#000000",
+    emissiveIntensity: baked?.emissionIntensity ?? 0,
+    color: baked?.color ?? "#cccccc",
+    roughness: baked?.roughness ?? 0.6,
+    metalness: baked?.metalness ?? 0,
   });
 }
 
@@ -136,7 +138,7 @@ export function buildExportRoot(doc: Doc, selected?: string[], preserveSkin = fa
     const binding = preserveSkin ? obj.jointBinding : undefined;
     if (
       binding &&
-      obj.modifiers.some((m) => m.enabled && !["smooth", "displace", "deform", "triangulate"].includes(m.type))
+      obj.modifiers.some((m) => m.enabled && !["shrinkwrap","smooth", "displace", "deform", "triangulate"].includes(m.type))
     )
       throw Error("Disable topology-changing modifiers before exporting a skin.");
     const mesh = evaluateMesh(obj, doc, { applySkin: !binding });
@@ -188,14 +190,15 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[])
       const src = doc.materials.find((m) => m.id === obj.materialId) ?? doc.materials[0];
       if (material && !seen.has(material)) {
         seen.add(material);
-        for (const field of ["map", "normalMap"] as const) {
-          const url = field === "map" ? src?.mapUrl : src?.normalUrl;
+        const maps={map:(src?.useNodes?bakeMaterial(src).mapCanvas?.toDataURL():null)??src?.mapUrl,normalMap:src?.normalUrl,roughnessMap:src?.roughnessUrl,metalnessMap:src?.metalnessUrl,emissiveMap:src?.emissionUrl};
+        for(const field of Object.keys(maps) as (keyof typeof maps)[]){
+          const url=maps[field];
           if (!url) continue;
           if (!url.startsWith("data:image/") && !url.startsWith("blob:"))
             throw Error("Reattach external textures before exporting.");
           const tex = await loader.loadAsync(url);
           tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-          if (field === "map") tex.colorSpace = THREE.SRGBColorSpace;
+          if (field === "map"||field==="emissiveMap") tex.colorSpace = THREE.SRGBColorSpace;
           material[field] = tex;
         }
       }
@@ -284,7 +287,7 @@ function disposeRoot(root: THREE.Object3D) {
     if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
     else {
       (mat as THREE.MeshStandardMaterial)?.map?.dispose();
-      (mat as THREE.MeshStandardMaterial)?.normalMap?.dispose();
+      for(const k of ["normalMap","metalnessMap","roughnessMap","emissiveMap"] as const)(mat as THREE.MeshStandardMaterial)?.[k]?.dispose();
       mat?.dispose?.();
     }
   });
@@ -341,11 +344,13 @@ export function objectsFromGroup(
       const key = srcMat?.uuid ?? mesh.uuid;
       matId = matCache.get(key);
       if (!matId) {
-        const surface = srcMat as THREE.MeshStandardMaterial;
+        const surface = srcMat as THREE.MeshPhysicalMaterial;
         const mat = makeMaterial(srcMat?.name || "Imported", {
           color,
           mapUrl: embedImage(surface?.map),
           normalUrl: embedImage(surface?.normalMap),
+          roughnessUrl:embedImage(surface?.roughnessMap),metalnessUrl:embedImage(surface?.metalnessMap),emissionUrl:embedImage(surface?.emissiveMap),
+          transmission:surface?.transmission??0,ior:surface?.ior??1.5,clearcoat:surface?.clearcoat??0,iridescence:surface?.iridescence??0,
           opacity: surface?.opacity ?? 1,
           emission: surface?.emissive ? "#" + surface.emissive.getHexString() : "#000000",
           emissionIntensity: surface?.emissiveIntensity ?? 0,
@@ -471,7 +476,7 @@ export async function importFile(
       const built = objectsFromGroup(gltf.scene, fps, gltf.animations);
       return {
         ...built,
-        note: "Imported glTF. Object hierarchy and transform clips imported. Four-weight skins supported. Advanced maps omitted. One material per mesh.",
+        note: "Imported glTF. Object hierarchy and transform clips imported. Four-weight skins supported. One UV channel. One material per mesh.",
       };
     }
     if (name.endsWith(".obj")) {

@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { upsertKey } from "./anim";
 import { evaluateMesh, nearestBoneWeights } from "./evaluate";
 import {
+  edgeList,
   bevelAll,
   catmullClark,
   cloneMesh,
@@ -69,10 +70,16 @@ export type LumenState = {
   tool: Tool;
   elem: Elem;
   shading: Shading;
+  previewLight: "studio" | "warm" | "cool";
   pivot: Pivot;
   beginner: boolean;
   blenderKeys: boolean;
   brush: Brush;
+  dynamic:boolean;detailSize:number;mirrorAxis:0|1|2;falloff:number;
+  paint:boolean;
+  ink:string;
+  paintRadius:number;
+  stamp?:HTMLImageElement;
   brushRadius: number;
   brushStrength: number;
   symmetryX: boolean;
@@ -147,6 +154,8 @@ export type LumenState = {
   applyQuads: () => void;
   applyRip: () => void;
   moveSelection: (delta: Vec3, transient?: boolean) => void;
+  editDoc:(recipe:(doc:Doc)=>void,status:string)=>void;
+  editMesh:(recipe:(mesh:PolyMesh)=>PolyMesh,status:string)=>void;
   beginChange: () => void;
   writeMesh: (mesh: PolyMesh) => void;
   setTransform: (id: string, patch: Partial<Pick<SceneObject, "position" | "rotation" | "scale">>, transient?: boolean) => void;
@@ -308,6 +317,12 @@ export const useLumen = create<LumenState>((set, get) => {
     const next = cloneDoc(get().doc);
     try {
       recipe(next);
+      for(const [id,old] of Object.entries(get().doc.geometries)){
+        const current=next.geometries[id];
+        if(!current)continue;
+        if((old.detail||old.layers?.length)&&!current.detail&&!current.layers?.length&&old.rev!==current.rev)
+          throw Error("Commit the detail level or merge sculpt layers before editing geometry.");
+      }
       const liveIds=new Set(next.objects.map(o=>o.id));
       for(const obj of next.objects){
         if(obj.skin && obj.armatureId){
@@ -355,10 +370,13 @@ export const useLumen = create<LumenState>((set, get) => {
     tool: "select",
     elem: "face",
     shading: "solid",
+    previewLight: "studio",
     pivot: "median",
     beginner: true,
     blenderKeys: true,
     brush: "draw",
+    dynamic:false,detailSize:0.15,mirrorAxis:0,falloff:1,
+    paint:false,ink:"#ff781a",paintRadius:18,
     brushRadius: 0.45,
     brushStrength: 0.35,
     symmetryX: false,
@@ -444,6 +462,7 @@ export const useLumen = create<LumenState>((set, get) => {
         }
       })();
       if (!mesh) return;
+      if (get().elem === "edge") set({ selEdges: edgeList(mesh) });
       if (get().elem === "face") set({ selFaces: mesh.faces.map((_, i) => i) });
       if (get().elem === "vert") set({ selVerts: Array.from({ length: mesh.pos.length / 3 }, (_, i) => i) });
     },
@@ -739,6 +758,7 @@ export const useLumen = create<LumenState>((set, get) => {
       }
       commit(apply, "Moved vertices.");
     },
+    editDoc:commit, editMesh:withMesh,
     beginChange: () => {
       const snap = cloneDoc(get().doc);
       set({ past: [...get().past, snap].slice(-32), future: [] });
@@ -761,7 +781,16 @@ export const useLumen = create<LumenState>((set, get) => {
       }
       const doc = get().doc;
       const geoId = obj.geometryId;
-      doc.geometries[geoId] = { mesh, rev: doc.geometries[geoId].rev + 1 };
+      const asset=doc.geometries[geoId];
+      if((asset.detail||asset.layers?.length)&&get().mode!=="sculpt"){
+        set({toast:"Commit detail or merge layers before editing."});return;
+      }
+      const layer=asset.layers?.[asset.activeLayer??-1];
+      if(layer && get().mode==="sculpt"){
+        if(layer.amount===0){set({toast:"Increase layer strength to sculpt."});return;}
+        for(let i=0;i<mesh.pos.length;i++)layer.delta[i]+=(mesh.pos[i]-asset.mesh.pos[i])/layer.amount;
+      }
+      asset.mesh=mesh;asset.rev++;
       for (const o of doc.objects) if (o.geometryId === geoId) o.primitive = null;
       set({ revision: get().revision + 1 });
     },
@@ -827,6 +856,7 @@ export const useLumen = create<LumenState>((set, get) => {
         angle: 0.8,
         iterations: 2,
       };
+      if(type==="shrinkwrap"){mod.amount=0;mod.strength=1;}
       obj.modifiers.push(mod);
     }, `Added ${MODIFIER_LABEL[type]}. It is non-destructive until you apply it.`),
     updateModifier: (id, patch) => commit((doc) => {

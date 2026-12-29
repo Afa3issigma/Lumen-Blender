@@ -16,6 +16,7 @@ import {flipFaces, triangulateMesh} from "/src/modeler/mesh.ts";
 const quad={...mesh, faces:[[0,1,2,3]], uvs:[[[0,0],[1,0],[1,1],[0,1]]]};
 check(triangulateMesh(quad).uvs[1][2][1]===1 && flipFaces(quad,null).uvs[0][0][1]===1,"UV editing");
 const mat = {id:"m",name:"Red Blue",color:"#ffffff",roughness:0,metalness:0,mapUrl:canvas.toDataURL()};
+mat.clearcoat=.7; mat.iridescence=.4; mat.roughnessUrl=canvas.toDataURL();mat.metalnessUrl=canvas.toDataURL();mat.emissionUrl=canvas.toDataURL();mat.emission="#ffffff";mat.emissionIntensity=1;
 const obj = {id:"a",name:"Test.A",metadata:{tag:42},kind:"mesh",visible:true,geometryId:"g",materialId:"m",smooth:true,modifiers:[],position:[0,0,0],rotation:[0,0,0],scale:[1,1,1],keyframes:[{frame:1,rotation:[0,0,0]},{frame:31,rotation:[0,1,0]}]};
 const doc = {settings:{fps:30,interp:"linear"},materials:[mat,{...mat,id:"n",roughness:1}],geometries:{g:{mesh,rev:1}},objects:[obj,{...obj,id:"b",name:"B"},{...obj,id:"c",name:"C",materialId:"n"}]};
 check(parseProject(serializeDoc(doc)).objects[0].metadata.tag === 42,"project metadata");
@@ -37,6 +38,7 @@ for (const binary of [true,false]) {
   check(objects[1].parentId===objects[0].id,"parent");
   check(objects[0].otherClips.some(c=>c.name==="Jump" && c.keys[1].position[1]===2),"second clip");
   check(materials.length===2 && materials[0].roughness===0 && objects[0].materialId===objects[1].materialId,"materials");
+  check(materials[0].clearcoat===.7 && materials[0].iridescence===.4 && materials[0].roughnessUrl && materials[0].metalnessUrl && materials[0].emissionUrl,"physical maps");
   check(geometries[objects[0].geometryId].mesh.uvs[1][0][0]===0.25,"UVs");
   const key=objects[0].keyframes[1];
   check(key?.frame===31 && Math.abs(key.rotation[1]-1)<1e-5,"rotation");

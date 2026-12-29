@@ -349,3 +349,9 @@
 @media(max-width:700px) { .lm-menubar { flex-wrap:wrap; row-gap:4px; } }
 .lm-time-bar .lm-field, .lm-dialog select.lm-field { width:auto; max-width:145px; }
 .lm-time-bar input[type=range] { min-width:90px; }
+.lm-block { padding: 9px; border:1px solid #414141; background:#252525; margin:6px 0; border-radius:5px; }
+.lm-block .lm-chip { margin:2px; }
+.lm-block b { color:#ffc888; }
+.lm-block input, .lm-block select { min-width:0; }
+.lm-graph { border-left:2px solid #d98432; padding-left:8px; }
+.lm-atlas { width:100%; aspect-ratio:1; background:#16191c center/100% 100%; touch-action:none; cursor:crosshair; }

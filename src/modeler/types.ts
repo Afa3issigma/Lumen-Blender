@@ -7,13 +7,14 @@ export type Tool = "select" | "move" | "rotate" | "scale" | "extrude" | "inset" 
 export type Elem = "vert" | "edge" | "face";
 export type Shading = "wire" | "solid" | "material" | "rendered";
 export type Pivot = "median" | "bbox" | "cursor" | "individual";
-export type Brush = "draw" | "smooth" | "grab" | "inflate" | "flatten" | "crease" | "pinch" | "clay";
+export type Brush = "mask" | "erase" | "draw" | "smooth" | "grab" | "inflate" | "flatten" | "crease" | "pinch" | "clay";
 export type Interp = "linear" | "constant" | "smooth";
 export type Workspace = "layout" | "modeling" | "sculpting" | "uv" | "shading" | "animation" | "rendering";
 export type SelectMode = "click" | "box" | "lasso";
 export type ViewAxis = "front" | "back" | "left" | "right" | "top" | "bottom";
 
 export type ModifierType =
+  | "geometry" | "shrinkwrap"
   | "subsurf"
   | "mirror"
   | "array"
@@ -31,6 +32,10 @@ export type Modifier = {
   type: ModifierType;
   enabled: boolean;
   name: string;
+  graph?: import("./creation").GeoNode[];
+  output?: number;
+  profile?:number;
+  segments?:number;
   levels?: number;
   axis?: "x" | "y" | "z";
   count?: number;
@@ -94,6 +99,12 @@ export type MaterialAsset = {
   emission: string;
   emissionIntensity: number;
   mapUrl?: string | null;
+  roughnessUrl?:string|null;
+  metalnessUrl?:string|null;
+  emissionUrl?:string|null;
+  clearcoat?:number;
+  iridescence?:number;
+  ior?:number;
   normalUrl?: string | null;
   useNodes: boolean;
   nodes: MaterialNode[];
@@ -129,6 +140,7 @@ export type SceneObject = {
   materialId?: string;
   modifiers: Modifier[];
   smooth: boolean;
+  normalWeight?: number;
   keyframes: Keyframe[];
   clipName?: string;
   otherClips?: {name:string; keys:Keyframe[]}[];
@@ -147,7 +159,7 @@ export type SceneObject = {
   skin?: { boneId: string; weight: number }[][] | null;
 };
 
-export type GeoAsset = { mesh: PolyMesh; rev: number };
+export type GeoAsset = { detail?:import("./detail").Detail;layers?:import("./detail").Layer[];activeLayer?:number;mesh: PolyMesh; rev: number };
 
 export type DocSettings = {
   fps: number;
@@ -169,6 +181,7 @@ export function uid(prefix = "id"): string {
 }
 
 export const MODIFIER_LABEL: Record<ModifierType, string> = {
+  geometry: "Geometry nodes", shrinkwrap:"Shrinkwrap",
   subsurf: "Subdivision Surface",
   mirror: "Mirror",
   array: "Array",

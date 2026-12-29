@@ -142,8 +142,17 @@ export function bakeMaterial(mat: MaterialAsset): BakedMaterial {
       const c0 = colors[0]?.type === "color" ? colors[0].color || "#888" : "#888888";
       const c1 = colors[1]?.type === "color" ? colors[1].color || "#ffffff" : a?.color || "#ffffff";
       base.color = mixHex(c0, c1, node.factor ?? 0.5);
-      if (colors.some((c) => c.type === "noise" || c.type === "checker")) {
-        base.mapCanvas = paintPattern(colors.find((c) => c.type === "noise" || c.type === "checker")!);
+      if (typeof document!=="undefined" && colors.some(c=>c.type==="noise"||c.type==="checker")) {
+        const canvas=document.createElement("canvas");
+        canvas.width=canvas.height=128;
+        const ctx=canvas.getContext("2d")!;
+        for(let i=0;i<2;i++){
+          ctx.globalAlpha=i===0?1:node.factor??.5;
+          const pattern=colors[i]&&paintPattern(colors[i]);
+          if(pattern)ctx.drawImage(pattern,0,0);
+          else {ctx.fillStyle=colors[i]?.color??"#888888";ctx.fillRect(0,0,128,128)}
+        }
+        base.mapCanvas=canvas;base.color="#ffffff";
       }
     }
   }

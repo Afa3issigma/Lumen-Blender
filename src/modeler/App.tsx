@@ -1,3 +1,6 @@
+import {Sculpt} from "./Sculpt";
+import {Surface,ShaderEditor,ReferencePlane} from "./Surface";
+import {Modeling,GeometryEditor} from "./Modeling";
 import {WeightEditor} from "./WeightEditor";
 import {History, Inspector} from "./ProjectTools";
 import {serializeDoc} from "./io";
@@ -18,7 +21,7 @@ import {
   EyeOff,
   Grid3x3,
   Hand,
-  Image as ImageIcon,
+
   Keyboard,
   Layers,
   Lightbulb,
@@ -37,8 +40,8 @@ import {
   Undo2,
   Waves,
 } from "lucide-react";
-import { bakeMaterial, MATERIAL_PRESETS } from "./materials";
-import { boxUnwrap } from "./mesh";
+import { MATERIAL_PRESETS } from "./materials";
+import { UVEditor } from "./UVEditor";
 import { modifierSummary } from "./modifiers";
 import { PRIMITIVE_BLURB } from "./primitives";
 import { useLumen, type RightTab } from "./store";
@@ -135,7 +138,7 @@ function hint(s: { mode: Mode; tool: string; elem: Elem; selectMode: SelectMode;
   if (s.mode === "edit" && s.tool === "loopcut") return "Click an edge on a four-sided face to slice a loop through the shape.";
   if (s.mode === "edit" && s.tool === "knife") return "Click two points. The cut follows your view.";
   if (s.mode === "edit" && s.tool === "bevel") return "Bevel chamfers every edge of the active object. It is not limited to one edge.";
-  if (s.mode === "sculpt") return `Drag on the surface with the ${s.brush} brush. Radius and strength are on the right. X symmetry sculpts both sides.`;
+  if (s.mode === "sculpt") return `Drag on the surface with the ${s.brush} brush. Radius and strength are on the right. Symmetry mirrors strokes along the selected axis.`;
   if (s.mode === "material") return "Pick a preset or edit color, roughness, metal, and glow. Rendered view shows glass and light best.";
   return "Choose a tool on the left. The status bar explains the last action.";
 }
@@ -376,7 +379,7 @@ export function ModelerApp() {
         <div className="lm-stage">
           <div className="lm-viewbar">
             {MODES.map((m) => (
-              <button key={m.id} type="button" className={s.mode === m.id ? "on" : ""} onClick={() => s.patchUi({ mode: m.id, tool: m.id === "sculpt" ? "select" : s.tool })}>
+              <button key={m.id} type="button" className={s.mode === m.id ? "on" : ""} onClick={() => s.patchUi({ mode: m.id, ...(m.id==="sculpt"?{rightTab:"props" as const,shading:"solid" as const}:{}), tool: m.id === "sculpt" ? "select" : s.tool })}>
                 {m.label}
               </button>
             ))}
@@ -439,8 +442,8 @@ export function ModelerApp() {
             {s.rightTab === "modify" && <ModifierPanel />}
             {s.rightTab === "assets" && <AssetPanel />}
             {s.rightTab === "learn" && <LearnPanel />}
-            {s.rightTab === "nodes" && material && <NodePanel materialId={material.id} />}
-            {s.rightTab === "uv" && <UvPanel />}
+            {s.rightTab === "nodes" && material && <ShaderEditor materialId={material.id} />}
+            {s.rightTab === "uv" && <UVEditor key={s.activeId} />}
           </div>
         </aside>
       </div>
@@ -614,6 +617,7 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
   return (
     <Fragment>
       <Fold title={obj.name}>
+        {obj.kind==="mesh" && <><label className="lm-row"><input type="checkbox" checked={obj.smooth} onChange={e=>s.setSmooth(e.target.checked)}/> Smooth shading</label>{obj.smooth&&<label className="lm-row">Area weight {obj.normalWeight??1}<input type="range" min="0" max="3" step=".1" value={obj.normalWeight??1} onChange={e=>{const n=+e.target.value;s.editDoc(doc=>{doc.objects.find(o=>o.id===obj.id)!.normalWeight=n},"Updated normal weighting.")}}/></label>}</>}
         <input className="lm-field" value={obj.name} onChange={(e) => s.rename(obj.id, e.target.value)} />
         <p className="lm-muted">{obj.kind === "mesh" ? "Move, rotate, and scale use the gizmo in the view." : "This object affects the scene but is not a mesh."}</p>
         {(["position", "rotation", "scale"] as const).map((channel) => (
@@ -689,6 +693,7 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
       )}
       {s.mode === "edit" && (
         <Fold title="Edit selection">
+          {obj.kind==="mesh" && <Modeling obj={obj}/>}
           {s.elem==="vert" && (obj.jointBinding || obj.skin) && <WeightEditor key={obj.id} obj={obj}/>}
           <div style={{ display: "flex", gap: 6 }}>
             {ELEMS.map((el) => (
@@ -722,7 +727,8 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
           <input className="lm-field" type="range" min={0.05} max={2} step={0.01} value={s.brushRadius} onChange={(e) => s.patchUi({ brushRadius: Number(e.target.value) })} />
           <label className="lm-label">Strength {s.brushStrength.toFixed(2)}</label>
           <input className="lm-field" type="range" min={0.02} max={1} step={0.01} value={s.brushStrength} onChange={(e) => s.patchUi({ brushStrength: Number(e.target.value) })} />
-          <label className="lm-row"><input type="checkbox" checked={s.symmetryX} onChange={(e) => s.patchUi({ symmetryX: e.target.checked })} /> Symmetrical sculpting on X</label>
+          <label className="lm-row"><input type="checkbox" checked={s.symmetryX} onChange={(e) => s.patchUi({ symmetryX: e.target.checked })} /> Symmetrical sculpting</label>
+          <Sculpt obj={obj}/>
         </Fold>
       )}
     </Fragment>
@@ -762,6 +768,7 @@ function MaterialPanel({ materialId }: { materialId: string }) {
   const set = (patch: Parameters<typeof s.updateMaterial>[1]) => s.updateMaterial(mat.id, patch);
   return (
     <Fragment>
+      <ReferencePlane/>
       <Fold title="One-click looks">
         <div className="lm-presets">
           {MATERIAL_PRESETS.map((p) => (
@@ -787,30 +794,11 @@ function MaterialPanel({ materialId }: { materialId: string }) {
         <label className="lm-label">Emission</label>
         <input className="lm-field" type="color" value={mat.emission} onChange={(e) => set({ emission: e.target.value })} />
         <input className="lm-field" type="number" step="0.1" value={mat.emissionIntensity} onChange={(e) => set({ emissionIntensity: Number(e.target.value) })} />
-        <label className="lm-mini">
-          <ImageIcon size={14} /> Color texture
-          <input hidden type="file" accept="image/*" onChange={(e) => readImage(e, (url) => set({ mapUrl: url }))} />
-        </label>
-        <label className="lm-mini">
-          <ImageIcon size={14} /> Normal map
-          <input hidden type="file" accept="image/*" onChange={(e) => readImage(e, (url) => set({ normalUrl: url }))} />
-        </label>
+        <Surface key={mat.id} mat={mat}/>
         <button type="button" className="lm-chip" onClick={() => s.patchUi({ rightTab: "nodes" })}>Open node editor</button>
       </Fold>
     </Fragment>
   );
-}
-
-function readImage(e: ChangeEvent<HTMLInputElement>, done: (url: string) => void) {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  if (file.size > 2_500_000) {
-    useLumen.getState().setError("That image is over 2.5 MB. Use a smaller texture so the project can still autosave.");
-    return;
-  }
-  const reader = new FileReader();
-  reader.onload = () => done(String(reader.result));
-  reader.readAsDataURL(file);
 }
 
 function MaterialBall({ color }: { color: string }) {
@@ -875,6 +863,16 @@ function ModifierPanel() {
             <button type="button" className="lm-danger" onClick={() => s.removeModifier(m.id)}><Trash2 size={14} /></button>
           </div>
           <p className="lm-muted">{modifierSummary(m, s.doc.objects)}</p>
+          {m.type==="geometry" && <GeometryEditor mod={m}/>}
+          {m.type==="bevel" && <>
+            <label className="lm-row">Segments {m.segments??1}<input type="range" min="1" max="8" value={m.segments??1} onChange={e=>s.updateModifier(m.id,{segments:+e.target.value})}/></label>
+            <label className="lm-row">Profile<input type="range" min="0" max="1" step=".01" value={m.profile??.5} onChange={e=>s.updateModifier(m.id,{profile:+e.target.value})}/></label>
+          </>}
+          {m.type==="shrinkwrap" && <>
+            <select className="lm-field" value={m.targetId??""} onChange={e=>s.updateModifier(m.id,{targetId:e.target.value})}><option value="">Choose target…</option>{s.doc.objects.filter(o=>o.kind==="mesh"&&o.id!==obj.id).map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select>
+            <label className="lm-row">Strength<input type="range" min="0" max="1" step=".01" value={m.strength} onChange={e=>s.updateModifier(m.id,{strength:+e.target.value})}/></label>
+            <label className="lm-row">Offset<input className="lm-field" type="number" step=".01" value={m.amount} onChange={e=>s.updateModifier(m.id,{amount:+e.target.value})}/></label>
+          </>}
           {m.type === "subsurf" && (
             <input className="lm-field" type="number" min={0} max={3} value={m.levels ?? 1} onChange={(e) => s.updateModifier(m.id, { levels: Number(e.target.value) })} />
           )}
@@ -913,7 +911,7 @@ function ModifierPanel() {
             </Fragment>
           )}
           {(m.type === "bevel" || m.type === "solidify" || m.type === "displace" || m.type === "decimate" || m.type === "smooth") && (
-            <input className="lm-field" type="number" step="0.01" value={m.amount ?? m.thickness ?? m.strength ?? m.ratio ?? 0.2} onChange={(e) => {
+            <input className="lm-field" type="number" step="0.01" value={(m.type==="bevel"?m.amount:m.type==="solidify"?m.thickness:m.type==="decimate"?m.ratio:m.strength) ?? 0.2} onChange={(e) => {
               const n = Number(e.target.value);
               if (m.type === "bevel") s.updateModifier(m.id, { amount: n });
               if (m.type === "solidify") s.updateModifier(m.id, { thickness: n });
@@ -976,130 +974,10 @@ function LearnPanel() {
       <p>5. Select the object, press the keyframe button, move it, keyframe again, then play.</p>
       <p>Box and lasso are on the view header. The corner gizmo and numpad 1 / 3 / 7 set front, side, and top. Ortho is the Ortho button or numpad 5. Vertex snap is the Vert button.</p>
       <h3>Limits, stated plainly</h3>
-      <p className="lm-muted">This is not Blender. There is no .blend import. FBX is geometry-only and may drop skins. Booleans need closed, overlapping solids. Sculpting pushes existing vertices — subdivide first for more detail. The node editor is a small color / noise / mix graph, not Cycles. Area lights do not cast shadows. Save a .lumen project to keep native rig controls. GLB and glTF export skeletons as joint trees. Ambient occlusion is vertex-based, not screen-space, and shows in Rendered view as darker creases. Bevel is the whole object, not one edge.</p>
+      <p className="lm-muted">This is not Blender. There is no .blend import. FBX is geometry-only and may drop skins. Booleans need closed, overlapping solids. Enable dynamic topology to refine the sculpt surface. The node editor is a small color / noise / mix graph, not Cycles. Area lights do not cast shadows. Save a .lumen project to keep native rig controls. GLB and glTF export skeletons as joint trees. Ambient occlusion is vertex-based, not screen-space, and shows in Rendered view as darker creases. Bevel is the whole object, not one edge.</p>
       <button type="button" className="lm-chip" onClick={() => s.patchUi({ modal: "shortcuts" })}><Keyboard size={14} /> Shortcuts</button>
       <label className="lm-row"><input type="checkbox" checked={s.blenderKeys} onChange={(e) => s.patchUi({ blenderKeys: e.target.checked })} /> Blender-like keys (G R S E Tab)</label>
       <label className="lm-row"><input type="checkbox" checked={s.showTopology} onChange={(e) => s.patchUi({ showTopology: e.target.checked })} /> Show ngon edges</label>
-    </Fold>
-  );
-}
-
-function NodePanel({ materialId }: { materialId: string }) {
-  const s = useLumen();
-  const mat = s.doc.materials.find((m) => m.id === materialId);
-  if (!mat) return null;
-  const baked = bakeMaterial({ ...mat, useNodes: true });
-  return (
-    <Fold title="Material nodes">
-      <p className="lm-muted">Connect a color, checker, or noise node to the output. This drives the material when node mode is on.</p>
-      <label className="lm-row"><input type="checkbox" checked={mat.useNodes} onChange={(e) => s.updateMaterial(mat.id, { useNodes: e.target.checked })} /> Use nodes</label>
-      <div className="lm-nodes">
-        <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
-          {mat.links.map((l) => {
-            const a = mat.nodes.find((n) => n.id === l.from);
-            const b = mat.nodes.find((n) => n.id === l.to);
-            if (!a || !b) return null;
-            return <line key={l.id} x1={a.x + 140} y1={a.y + 20} x2={b.x} y2={b.y + 20} stroke="currentColor" strokeWidth="1.5" opacity="0.45" />;
-          })}
-        </svg>
-        {mat.nodes.map((n) => (
-          <div key={n.id} className="lm-node" style={{ left: n.x, top: n.y }}>
-            <strong>{n.type}</strong>
-            {n.type === "color" && <input type="color" value={n.color} onChange={(e) => updateNode(mat.id, n.id, { color: e.target.value })} />}
-            {(n.type === "noise" || n.type === "checker") && (
-              <input className="lm-field" type="number" value={n.scale ?? 4} onChange={(e) => updateNode(mat.id, n.id, { scale: Number(e.target.value) })} />
-            )}
-            {n.type === "output" && <div className="lm-muted">result {baked.color}</div>}
-          </div>
-        ))}
-      </div>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        <button type="button" className="lm-mini" onClick={() => addNode(mat.id, "noise")}>Add noise</button>
-        <button type="button" className="lm-mini" onClick={() => addNode(mat.id, "checker")}>Add checker</button>
-        <button type="button" className="lm-mini" onClick={() => linkFirstColor(mat.id)}>Connect to output</button>
-      </div>
-    </Fold>
-  );
-}
-
-function updateNode(matId: string, nodeId: string, patch: { color?: string; scale?: number }) {
-  const mat = useLumen.getState().doc.materials.find((m) => m.id === matId);
-  if (!mat) return;
-  useLumen.getState().updateMaterial(matId, {
-    nodes: mat.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)),
-  });
-}
-
-function addNode(matId: string, type: "noise" | "checker") {
-  const mat = useLumen.getState().doc.materials.find((m) => m.id === matId);
-  if (!mat) return;
-  useLumen.getState().updateMaterial(matId, {
-    nodes: [...mat.nodes, {
-      id: `n_${Math.random().toString(36).slice(2, 7)}`,
-      type,
-      x: 40,
-      y: 110,
-      scale: 6,
-      colorA: "#1b1b24",
-      colorB: "#d7b59a",
-    }],
-  });
-}
-
-function linkFirstColor(matId: string) {
-  const mat = useLumen.getState().doc.materials.find((m) => m.id === matId);
-  if (!mat) return;
-  const from = mat.nodes.find((n) => n.type === "noise" || n.type === "checker" || n.type === "color");
-  const to = mat.nodes.find((n) => n.type === "output");
-  if (!from || !to) return;
-  useLumen.getState().updateMaterial(matId, {
-    useNodes: true,
-    links: [...mat.links.filter((l) => l.input !== "color"), {
-      id: `l_${Math.random().toString(36).slice(2, 6)}`,
-      from: from.id,
-      to: to.id,
-      input: "color",
-    }],
-  });
-}
-
-function UvPanel() {
-  const s = useLumen();
-  const ref = useRef<HTMLCanvasElement>(null);
-  const obj = s.doc.objects.find((o) => o.id === s.activeId && o.kind === "mesh");
-  useEffect(() => {
-    const canvas = ref.current;
-    const mesh = obj?.geometryId ? s.doc.geometries[obj.geometryId]?.mesh : null;
-    if (!canvas || !mesh) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = "#e87d0d";
-    const uvs = mesh.uvs;
-    mesh.faces.forEach((f, fi) => {
-      ctx.beginPath();
-      f.forEach((vi, c) => {
-        const uv = uvs?.[fi]?.[c] ?? [mesh.pos[vi * 3], mesh.pos[vi * 3 + 2]];
-        const x = (uv[0] + 2) * 40;
-        const y = (uv[1] + 2) * 40;
-        if (c === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.closePath();
-      ctx.stroke();
-    });
-  }, [obj, s.revision, s.doc]);
-  return (
-    <Fold title="UV">
-      <p className="lm-muted">Box unwrap projects each face from its strongest axis. Drag-editing individual UVs is not included; the unwrap is real and used by textures.</p>
-      <canvas ref={ref} className="lm-uv" width={320} height={180} />
-      <button type="button" className="lm-chip" onClick={() => {
-        if (!obj?.geometryId) return;
-        const mesh = s.doc.geometries[obj.geometryId].mesh;
-        s.beginChange();
-        s.writeMesh(boxUnwrap(mesh));
-        s.setStatus("Box-unwrapped the active mesh.");
-      }}>Box unwrap</button>
     </Fold>
   );
 }
@@ -1222,7 +1100,7 @@ function ExportDialog({ view, onClose }: { view: RefObject<ViewportApi | null>; 
         <p className="lm-muted">Save a .lumen project to keep the whole scene editable. PNG captures the viewport.</p>
         <label><input type="checkbox" checked={onlySelected} onChange={e => setOnlySelected(e.target.checked)} /> Selected meshes only</label>
         <p>{count} visible {count === 1 ? "mesh" : "meshes"} for 3D export</p>
-        <p className="lm-muted">Mesh exports omit lights and cameras. GLB and glTF support four joint influences per vertex, preserve parenting and include basic materials, base and normal maps and object keys. Smooth easing becomes linear. Procedural nodes are omitted.</p>
+        <p className="lm-muted">Mesh exports omit lights and cameras. GLB and glTF support four joint influences per vertex, preserve parenting and include basic materials, base and normal maps and object keys. Smooth easing becomes linear. Procedural base color is baked.</p>
         <p className="lm-muted">OBJ, STL and PLY bake static poses, flatten parenting and omit textures and animation. STL also drops UVs. OBJ has no companion MTL.</p>
         {failure && <p role="alert">{failure}</p>}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>

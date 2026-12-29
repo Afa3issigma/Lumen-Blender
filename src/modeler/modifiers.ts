@@ -1,3 +1,4 @@
+import {geometryGraph,shrinkwrap} from "./creation";
 import * as THREE from "three";
 import { ADDITION, Brush, DIFFERENCE, Evaluator, INTERSECTION } from "three-bvh-csg";
 import {
@@ -27,6 +28,13 @@ function axisIndex(axis: Modifier["axis"]): 0 | 1 | 2 {
 export function applyModifier(mod: Modifier, mesh: PolyMesh, resolveTarget: (id: string) => PolyMesh | null): PolyMesh {
   if (!mod.enabled) return mesh;
   switch (mod.type) {
+    case "geometry": return geometryGraph(mesh,mod.graph??[],mod.output??0);
+    case "shrinkwrap": {
+      if(!mod.targetId)return mesh;
+      const target=resolveTarget(mod.targetId);
+      if(!target)throw Error("Choose an existing shrinkwrap target.");
+      return shrinkwrap(mesh,target,mod.strength??1,mod.amount??0);
+    }
     case "subsurf": {
       let current = mesh;
       const levels = Math.max(0, Math.min(3, mod.levels ?? 1));
@@ -38,7 +46,7 @@ export function applyModifier(mod: Modifier, mesh: PolyMesh, resolveTarget: (id:
     case "array":
       return arrayMesh(mesh, mod.count ?? 3, mod.offset ?? [2.2, 0, 0]);
     case "bevel":
-      return bevelAll(mesh, Math.max(0, mod.amount ?? 0.08));
+      return bevelAll(mesh, Math.max(0, mod.amount ?? 0.08),mod.segments,mod.profile);
     case "solidify":
       return solidify(mesh, mod.thickness ?? 0.1);
     case "smooth":
@@ -108,6 +116,8 @@ function applyBoolean(mesh: PolyMesh, mod: Modifier, resolveTarget: (id: string)
 
 export function modifierSummary(mod: Modifier, objects: SceneObject[]): string {
   switch (mod.type) {
+    case "geometry":return "Branch from any earlier result. Apply to edit the generated vertices.";
+    case "shrinkwrap":return "Projects each vertex onto the closest point on the target surface.";
     case "subsurf":
       return `Smooths the shape by subdividing it ${mod.levels ?? 1} time(s). The original stays editable.`;
     case "mirror":

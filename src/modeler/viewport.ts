@@ -1,3 +1,5 @@
+import {refine} from "./detail";
+import {laplacianSmooth} from "./mesh";
 import {ancestors} from "./hierarchy";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -13,6 +15,7 @@ import { sampleObject } from "./anim";
 import { evaluateMesh, posedBones } from "./evaluate";
 import { bakeMaterial } from "./materials";
 import {
+  edgeKey,
   buildRenderArrays,
   cloneMesh,
   extrudeFaces,
@@ -83,7 +86,28 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   orbit.touches.TWO = THREE.TOUCH.DOLLY_ROTATE;
 
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  const environments = new Map<string, THREE.WebGLRenderTarget>();
+  function previewEnvironment(preset: LumenState["previewLight"]) {
+    const cached = environments.get(preset);
+    if (cached) return cached.texture;
+    const room = new RoomEnvironment();
+    if (preset !== "studio") {
+      const warm = preset === "warm";
+      room.traverse(light => {
+        const tint = warm ? 0xffca91 : 0xb9dcff;
+        if (light instanceof THREE.PointLight) light.color.setHex(tint);
+        if (light instanceof THREE.Mesh && light.material instanceof THREE.MeshLambertMaterial) {
+          light.material.emissive.setHex(tint);
+          if (warm && light.position.x < 0) light.material.emissiveIntensity *= 0.12;
+        }
+      });
+    }
+    const target = pmrem.fromScene(room, preset === "cool" ? 0.16 : 0.04);
+    room.dispose();
+    environments.set(preset, target);
+    return target.texture;
+  }
+  const env = previewEnvironment("studio");
   scene.environment = env;
 
   const hemi = new THREE.HemisphereLight(0xe7e2d6, 0x2c2a26, 0.85);
@@ -131,6 +155,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
 
   const entries = new Map<string, Entry>();
   const materials = new Map<string, THREE.MeshPhysicalMaterial>();
+  const maskedClay=new THREE.MeshStandardMaterial({color:"#c9bfb4",vertexColors:true});
   const textures = new Map<string, THREE.Texture>();
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
@@ -250,10 +275,12 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   }
 
   function applyMaterial(mesh: THREE.Mesh, asset: MaterialAsset | undefined, state: LumenState) {
-    const sig = !asset
-      ? `none|${state.shading}`
-      : `${state.shading}|${asset.id}|${asset.color}|${asset.roughness}|${asset.metalness}|${asset.opacity}|${asset.transmission}|${asset.emission}|${asset.emissionIntensity}|${asset.mapUrl ?? ""}|${asset.normalUrl ?? ""}|${asset.useNodes ? JSON.stringify(asset.nodes) : ""}`;
-    if (mesh.userData.matSig === sig) return;
+    // Compare image URLs directly to avoid serializing large data URLs on every interaction.
+    const sig = [state.shading, asset?.id, asset?.color, asset?.roughness, asset?.metalness,
+      asset?.opacity, asset?.transmission, asset?.emission, asset?.emissionIntensity, asset?.ior,
+      asset?.clearcoat, asset?.iridescence, asset?.mapUrl, asset?.normalUrl, asset?.roughnessUrl,
+      asset?.metalnessUrl, asset?.emissionUrl, asset?.useNodes && JSON.stringify([asset.nodes, asset.links])];
+    if (sig.every((value, i) => mesh.userData.matSig?.[i] === value)) return;
     mesh.userData.matSig = sig;
     if (state.shading === "wire") {
       mesh.material = wireInvisible;
@@ -282,7 +309,13 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     mat.emissiveIntensity = baked.emissionIntensity;
     mat.transparent = mat.opacity < 0.999 || mat.transmission > 0.01;
     mat.thickness = mat.transmission > 0 ? 0.5 : 0;
-    mat.ior = 1.45;
+    mat.ior=asset.ior??1.45;
+    mat.clearcoat=asset.clearcoat??0;
+    mat.iridescence=asset.iridescence??0;
+    mat.roughnessMap=asset.roughnessUrl?textureFrom(asset.roughnessUrl):null;
+    mat.metalnessMap=asset.metalnessUrl?textureFrom(asset.metalnessUrl):null;
+    mat.emissiveMap=asset.emissionUrl?textureFrom(asset.emissionUrl,true):null;
+    if(mat.map instanceof THREE.CanvasTexture)mat.map.dispose();
     if (baked.mapCanvas) {
       const tex = new THREE.CanvasTexture(baked.mapCanvas);
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -301,7 +334,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     geometry.setAttribute("position", new THREE.BufferAttribute(arrays.positions, 3));
     geometry.setAttribute("normal", new THREE.BufferAttribute(arrays.normals, 3));
     geometry.setAttribute("uv", new THREE.BufferAttribute(arrays.uvs, 2));
-    if (ao) geometry.setAttribute("color", new THREE.BufferAttribute(arrays.colors, 3));
+    if (ao||poly.mask) geometry.setAttribute("color", new THREE.BufferAttribute(arrays.colors, 3));
     geometry.userData.triFace = arrays.triFace;
     geometry.computeBoundingSphere();
   }
@@ -336,7 +369,8 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     cursor.visible = true;
     hemi.visible = state.shading === "solid" || state.shading === "wire";
     workKey.visible = hemi.visible;
-    scene.environment = state.shading === "rendered" || state.shading === "material" ? env : null;
+    scene.environment = state.shading === "material" ? previewEnvironment(state.previewLight)
+      : state.shading === "rendered" ? env : null;
     renderer.shadowMap.enabled = state.shading === "rendered";
     bloom.enabled = state.shading === "rendered";
     const camObj = state.doc.objects.find((o) => o.kind === "camera");
@@ -348,6 +382,11 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       if (uniforms?.aperture) uniforms.aperture.value = (camObj.aperture ?? 0.02) * 0.01;
     }
 
+    if(textures.size>0){
+      const used=new Set<string>();
+      for(const m of state.doc.materials)for(const url of [m.mapUrl,m.normalUrl,m.roughnessUrl,m.metalnessUrl,m.emissionUrl])if(url)used.add(url);
+      for(const [key,tex] of textures)if(!used.has(key.slice(2))){tex.dispose();textures.delete(key)}
+    }
     const hierarchy = new Map(state.doc.objects.map(o=>[o.id,o]));
     const seenIds = new Set<string>();
     for (const obj of state.doc.objects) {
@@ -388,9 +427,10 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const arm = obj.armatureId ? hierarchy.get(obj.armatureId) : undefined;
       const boneRot = arm && state.playing ? sampleObject(arm,state.frame,state.doc.settings.interp).boneRot : undefined;
       const posed = arm?.bones?.map(b=>({...b,rotation:boneRot?.[b.id] ?? b.rotation}));
-      const evalKey = JSON.stringify([obj.geometryId,asset.rev,useEval,obj.modifiers,posed,obj.jointBinding ? [state.revision,state.playing?state.frame:null] : null]);
+      const evalKey = JSON.stringify([obj.geometryId,asset.rev,obj.normalWeight,useEval,obj.modifiers,obj.modifiers.some(m=>m.targetId)?state.revision:0,posed,obj.jointBinding ? [state.revision,state.playing?state.frame:null] : null]);
       if (useEval && (obj.modifiers.length || posed || obj.jointBinding)) {
         if (entry.evalKey !== evalKey) {
+          entry.evalKey=evalKey;
           try {
             entry.evalPoly = evaluateMesh(obj, state.doc,{posed,frame:state.playing?state.frame:undefined});
           } catch (err) {
@@ -402,9 +442,9 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
         poly = entry.evalPoly ?? asset.mesh;
       }
       const ao = state.shading === "rendered";
-      const rev = `${evalKey}|${obj.smooth}|${state.shading}|${state.showTopology}`;
+      const rev = `${state.mode}|${evalKey}|${obj.smooth}|${state.shading}|${state.showTopology}`;
       if (entry.pickRev !== rev) {
-        fillGeometry(entry.mesh.geometry, poly, obj.smooth || state.shading !== "solid", ao);
+        fillGeometry(entry.mesh.geometry, {...poly,normalWeight:obj.normalWeight}, obj.smooth || state.shading !== "solid", ao);
         entry.mesh.userData.triFace = entry.mesh.geometry.userData.triFace;
         entry.edges.geometry.dispose();
         entry.edges.geometry = edgeGeometry(poly);
@@ -413,8 +453,10 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       entry.mesh.visible = inView;
       const matAsset = state.doc.materials.find((m) => m.id === obj.materialId);
       applyMaterial(entry.mesh, matAsset, state);
+      if(state.mode==="sculpt"&&poly.mask)entry.mesh.material=maskedClay;
+      else if(entry.mesh.material===maskedClay){entry.mesh.userData.matSig=null;applyMaterial(entry.mesh,matAsset,state)}
       const standard = entry.mesh.material as THREE.MeshStandardMaterial;
-      if (standard && "vertexColors" in standard) standard.vertexColors = ao;
+      if (standard && "vertexColors" in standard) standard.vertexColors = ao || standard===maskedClay;
       entry.edges.visible = inView && (state.shading === "wire" || state.shading === "solid" || state.mode === "edit" || state.showTopology);
       (entry.edges.material as THREE.LineBasicMaterial).color.set(state.shading === "wire" ? 0xd7d2ea : 0x24222c);
       syncHelper(entry, obj, state);
@@ -534,12 +576,13 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
 
   let overlaySig = "";
   function syncOverlay(state: LumenState) {
-    const sig = `${state.isolated?.join(",")}|${state.mode}|${state.showTopology}|${state.elem}|${state.activeId}|${state.revision}|${state.selFaces.join(".")}|${state.selVerts.join(".")}`;
+    const sig = `${state.isolated?.join(",")}|${state.mode}|${state.showTopology}|${state.elem}|${state.activeId}|${state.revision}|${state.selFaces.join(".")}|${state.selVerts.join(".")}|${state.selEdges.join(";")}`;
     if (sig === overlaySig) return;
     overlaySig = sig;
     while (overlay.children.length) {
       const child = overlay.children[0] as THREE.Mesh;
       overlay.remove(child);
+      if (child instanceof THREE.LineSegments || child instanceof THREE.Points) child.material.dispose();
       child.geometry?.dispose?.();
     }
     if (state.mode !== "edit" && !state.showTopology) return;
@@ -549,6 +592,27 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     if (!poly) return;
     const entry = entries.get(obj.id);
     if (!entry?.mesh.visible || !entry.group.visible) return;
+    if (state.mode === "edit" && state.elem === "edge") {
+      const drawEdges = (edges: number[][], color: number, order: number) => {
+        const positions: number[] = [];
+        for (const [a, b] of edges) {
+          if (![a,b].every(i => Number.isInteger(i) && i >= 0 && i*3 < poly.pos.length)) continue;
+          for (const i of [a,b]) positions.push(poly.pos[i*3], poly.pos[i*3+1], poly.pos[i*3+2]);
+        }
+        if (!positions.length) return;
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+        const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+          color, depthTest: false, depthWrite: false, transparent: true,
+        }));
+        lines.matrixAutoUpdate = false;
+        lines.matrix.copy(entry.group.matrixWorld);
+        lines.renderOrder = order;
+        overlay.add(lines);
+      };
+      drawEdges((poly.seams ?? []).map(key => key.split(":").map(Number)), 0xff3653, 3);
+      drawEdges(state.selEdges, 0xffae27, 4);
+    }
     if (state.selFaces.length) {
       const sub: PolyMesh = { pos: poly.pos, faces: state.selFaces.map((i) => poly.faces[i]).filter(Boolean) };
       const geo = new THREE.BufferGeometry();
@@ -809,11 +873,12 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       else state.selectOnly(id);
       return;
     }
+    additive = additive && state.activeId === id;
     state.selectOnly(id);
     const poly = state.doc.objects.find((o) => o.id === id)?.geometryId;
     const mesh = poly ? state.doc.geometries[poly].mesh : null;
     const fi = faceOf(hit);
-    if (!mesh || fi < 0) return;
+    if (!mesh || fi < 0 || !mesh.faces[fi]) return;
     if (state.elem === "face") {
       const next = additive ? Array.from(new Set([...state.selFaces, fi])) : [fi];
       state.setElementSelection({ faces: next });
@@ -838,11 +903,13 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
         const b = face[(i + 1) % face.length];
         const pa = new THREE.Vector3(mesh.pos[a * 3], mesh.pos[a * 3 + 1], mesh.pos[a * 3 + 2]).applyMatrix4((hit.object as THREE.Object3D).matrixWorld);
         const pb = new THREE.Vector3(mesh.pos[b * 3], mesh.pos[b * 3 + 1], mesh.pos[b * 3 + 2]).applyMatrix4((hit.object as THREE.Object3D).matrixWorld);
-        const mid = pa.clone().add(pb).multiplyScalar(0.5);
-        const d = mid.distanceToSquared(hit.point);
+        const nearest = new THREE.Line3(pa, pb).closestPointToPoint(hit.point, true, new THREE.Vector3());
+        const d = nearest.distanceToSquared(hit.point);
         if (d < bestD) { bestD = d; best = [a, b]; }
       }
-      const next = additive ? [...state.selEdges, best] : [best];
+      const key = edgeKey(...best);
+      const remaining = state.selEdges.filter(edge => edgeKey(...edge) !== key);
+      const next = !additive ? [best] : remaining.length === state.selEdges.length ? [...remaining, best] : remaining;
       state.setElementSelection({ edges: next });
     }
   }
@@ -954,7 +1021,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
             if (!s.behind && inRegion(s.x, s.y, r)) hits.push([a, b]);
           }
         });
-        state.setElementSelection({ edges: additive ? [...state.selEdges, ...hits] : hits });
+        state.setElementSelection({ edges: additive ? [...new Map([...state.selEdges, ...hits].map(edge => [edgeKey(...edge), edge])).values()] : hits });
         state.setStatus(hits.length ? `Selected ${hits.length} edges.` : "Nothing inside the selection.");
         return;
       }
@@ -1024,6 +1091,32 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     ev.preventDefault();
   }
 
+  let paintStroke: {id:string; pointer:number;obj:THREE.Mesh;ctx:CanvasRenderingContext2D; tex:THREE.CanvasTexture;material:THREE.MeshPhysicalMaterial;prior:THREE.Texture|null;last?:number[]} | undefined;
+  function dab(hit:THREE.Intersection|null){
+    const brush=paintStroke;
+    if(!brush||!hit?.uv||hit.object!==brush.obj)return;
+    const s=useLumen.getState();
+    const {ctx,tex,last}=brush;
+    const x=THREE.MathUtils.euclideanModulo(hit.uv.x,1)*ctx.canvas.width,y=THREE.MathUtils.euclideanModulo(-hit.uv.y,1)*ctx.canvas.height;
+    const r=s.paintRadius;
+    if(s.stamp){
+      const h=r*s.stamp.height/s.stamp.width;
+      ctx.drawImage(s.stamp,x-r,y-h,2*r,2*h);
+    }else{
+      ctx.fillStyle=ctx.strokeStyle=s.ink;
+      if(last&&Math.hypot(last[0]-x,last[1]-y)<Math.max(r*4,48)){
+        ctx.lineWidth=r*2;ctx.beginPath();ctx.moveTo(last[0],last[1]);ctx.lineTo(x,y);ctx.stroke();
+      }
+      ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.fill();
+    }
+    brush.last=[x,y];tex.needsUpdate=true;dirty=true;
+  }
+  function endPaint(save:boolean){
+    const stroke=paintStroke;if(!stroke)return;
+    paintStroke=undefined;orbit.enabled=true;
+    stroke.material.map=stroke.prior;stroke.material.needsUpdate=true;stroke.tex.dispose();dirty=true;
+    if(save)useLumen.getState().updateMaterial(stroke.id,{mapUrl:stroke.ctx.canvas.toDataURL(),color:stroke.prior?("#"+stroke.material.color.getHexString()):"#ffffff",useNodes:false});
+  }
   function onPointerDown(ev: PointerEvent) {
     if (transform.dragging || transform.axis) return;
     if (ev.button === 1 || (ev.button === 0 && ev.altKey)) {
@@ -1033,6 +1126,28 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     if (ev.button !== 0) return;
     const state = useLumen.getState();
     const hit = pick(ev);
+    if(state.paint && state.mode==="material"){
+      ev.stopPropagation();
+      const obj=state.doc.objects.find(o=>o.id===state.activeId);
+      const asset=state.doc.materials.find(m=>m.id===obj?.materialId);
+      const mat=asset&&materials.get(asset.id);
+      if(!obj?.geometryId || !asset || !mat || !hit?.uv || !(hit.object instanceof THREE.Mesh) || hit.object!==entries.get(obj.id)?.mesh || hit.object.material!==mat){
+        state.setStatus("Paint on the active mesh in Material shading.");return;
+      }
+      if(!state.doc.geometries[obj.geometryId].mesh.uvs){state.setError("Unwrap the mesh in UV first.");return;}
+      if(paintStroke)return;
+      const source=mat.map?.image as HTMLImageElement|HTMLCanvasElement|undefined;
+      if(mat.map && !source?.width){state.setStatus("Texture is loading.");return;}
+      const surface=document.createElement("canvas");
+      surface.width=source?.width??1024;surface.height=source?.height??1024;
+      const ctx=surface.getContext("2d")!;
+      ctx.fillStyle=mat.color.getStyle();ctx.fillRect(0,0,surface.width,surface.height);
+      if(source){ctx.clearRect(0,0,surface.width,surface.height);ctx.drawImage(source,0,0)}
+      const tex=new THREE.CanvasTexture(surface);tex.colorSpace=THREE.SRGBColorSpace;tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+      paintStroke={pointer:ev.pointerId,id:asset.id,obj:hit.object,ctx,tex,material:mat,prior:mat.map};
+      mat.map=tex;mat.needsUpdate=true;orbit.enabled=false;canvas.setPointerCapture(ev.pointerId);
+      dab(hit);return;
+    }
     downX = ev.clientX;
     downY = ev.clientY;
     moved = false;
@@ -1055,10 +1170,12 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     if (state.mode === "sculpt" && hit && state.activeId) {
       const obj = state.doc.objects.find((o) => o.id === state.activeId);
       const base = obj?.geometryId ? cloneMesh(state.doc.geometries[obj.geometryId].mesh) : null;
-      if (base && obj) {
+      if (base && obj && hit.object===entries.get(obj.id)?.mesh && !obj.locked) {
         state.beginChange();
         const local = hit.point.clone().applyMatrix4(hit.object.matrixWorld.clone().invert());
+        orbit.enabled=false;
         stroke = { kind: state.brush === "grab" ? "grab" : "sculpt", base, startY: ev.clientY, faces: [], hitLocal: local, normal: hit.normal?.clone() ?? new THREE.Vector3(0, 1, 0), last: hit.point.clone() };
+        applySculpt(state,stroke,hit,ev);
       }
       return;
     }
@@ -1076,6 +1193,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   }
 
   function onPointerMove(ev: PointerEvent) {
+    if(paintStroke?.pointer===ev.pointerId){if(!useLumen.getState().stamp)dab(pick(ev));return;}
     if (navDrag && ev.pointerId === activePointer) {
       const dx = ev.clientX - navDrag.x;
       const dy = ev.clientY - navDrag.y;
@@ -1115,16 +1233,31 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     const obj = state.doc.objects.find((o) => o.id === state.activeId);
     const entry = obj ? entries.get(obj.id) : undefined;
     if (!obj || !entry || !s.base) return;
-    const mesh = cloneMesh(s.kind === "grab" ? s.base : state.doc.geometries[obj.geometryId!].mesh);
+    if(hit?.object!==entry.mesh)return;
+    const asset=state.doc.geometries[obj.geometryId!];
+    let mesh=cloneMesh(s.kind==="grab"?s.base:asset.mesh);
     const radius = state.brushRadius;
     const pressure = ev.pointerType === "pen" ? ev.pressure : 1;
     const strength = state.brushStrength * pressure * 0.15;
     const point = (hit?.point ?? s.last ?? new THREE.Vector3()).clone();
-    const normal = (hit?.face && hit.normal ? hit.normal.clone() : s.normal ?? new THREE.Vector3(0, 1, 0)).normalize();
-    const prev = s.last ?? point;
-    const delta = point.clone().sub(prev);
-    const partners = state.symmetryX ? symmetryPartners(mesh, 0, radius * 0.25) : null;
-    const localPoint = point.clone().applyMatrix4(entry.group.matrixWorld.clone().invert());
+    const normal=(hit.normal??hit.face?.normal??new THREE.Vector3(0,1,0)).clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(entry.group.matrixWorld));
+    const inverse=entry.group.matrixWorld.clone().invert();
+    const localPoint=point.clone().applyMatrix4(inverse);
+    const delta=s.hitLocal?point.clone().sub(s.hitLocal.clone().applyMatrix4(entry.group.matrixWorld)):new THREE.Vector3();
+    if(state.dynamic&&!asset.detail&&!asset.layers?.length&&!obj.skin&&!obj.jointBinding&&s.kind!=="grab"&&state.brush!=="mask"&&state.brush!=="erase"){
+      try{
+        const r=radius*inverse.getMaxScaleOnAxis();
+        mesh=refine(mesh,localPoint,r,state.detailSize).mesh;
+        if(state.symmetryX){
+          const mirrored=localPoint.clone();mirrored.setComponent(state.mirrorAxis,-mirrored.getComponent(state.mirrorAxis));
+          mesh=refine(mesh,mirrored,r,state.detailSize).mesh;
+        }
+      }catch(e){state.setError(String(e));return}
+    }
+    const partners=state.symmetryX?symmetryPartners(mesh,state.mirrorAxis,1e-4):null;
+    const smooth=state.brush==="smooth"?laplacianSmooth(mesh,null,1):null;
+    const masking=state.brush==="mask"||state.brush==="erase";
+    if(masking)mesh.mask??=Array(mesh.pos.length/3).fill(0);
     const positions = mesh.pos;
     const n = positions.length / 3;
     for (let i = 0; i < n; i++) {
@@ -1133,14 +1266,20 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const d = world.distanceTo(point);
       if (d > radius) continue;
       const t = 1 - d / radius;
-      const fall = t * t * (3 - 2 * t);
+      const influence=(t*t*(3-2*t))**state.falloff;
+      if(masking){
+        const value=THREE.MathUtils.clamp(mesh.mask![i]+(state.brush==="mask"?1:-1)*influence*pressure*state.brushStrength,0,1);
+        mesh.mask![i]=value;
+        if(partners&&partners[i]>=0)mesh.mask![partners[i]]=value;
+        continue;
+      }
+      const fall=influence*(1-(mesh.mask?.[i]??0));
+      if(fall<=0)continue;
       let disp = new THREE.Vector3();
       const brush = state.brush;
       if (s.kind === "grab" || brush === "grab") disp.copy(delta).multiplyScalar(fall * pressure);
       else if (brush === "smooth") {
-        disp.subVectors(localPoint, v).multiplyScalar(fall * strength * 2);
-        const worldDisp = disp.clone().transformDirection(entry.group.matrixWorld);
-        disp.copy(worldDisp.multiplyScalar(disp.length() || fall * strength));
+        disp.fromArray(smooth!.pos,i*3).applyMatrix4(entry.group.matrixWorld).sub(world).multiplyScalar(fall*strength*4);
       } else if (brush === "flatten") {
         const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, point);
         const dist = plane.distanceToPoint(world);
@@ -1153,16 +1292,13 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       } else if (brush === "inflate") disp.copy(normal).multiplyScalar(fall * strength * 2);
       else disp.copy(normal).multiplyScalar(fall * strength * (brush === "clay" ? 1.4 : 1));
       world.add(disp);
-      const back = world.applyMatrix4(entry.group.matrixWorld.clone().invert());
-      positions[i * 3] = back.x;
-      positions[i * 3 + 1] = back.y;
-      positions[i * 3 + 2] = back.z;
-      if (partners) {
-        const p = partners[i];
-        if (p >= 0 && p !== i) {
-          positions[p * 3] = -back.x;
-          positions[p * 3 + 1] = back.y;
-          positions[p * 3 + 2] = back.z;
+      const back = world.applyMatrix4(inverse);
+      back.toArray(positions,i*3);
+      if(partners){
+        const p=partners[i];
+        if(p>=0&&p!==i&&!mesh.mask?.[p]){
+          back.setComponent(state.mirrorAxis,-back.getComponent(state.mirrorAxis));
+          back.toArray(positions,p*3);
         }
       }
     }
@@ -1172,6 +1308,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   }
 
   function onPointerUp(ev: PointerEvent) {
+    if(paintStroke?.pointer===ev.pointerId){endPaint(ev.type==="pointerup");return;}
     if (navDrag && ev.pointerId === activePointer) {
       navDrag = null;
       orbit.enabled = true;
@@ -1253,6 +1390,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   canvas.addEventListener("pointerdown", onPointerDown, true);
   canvas.addEventListener("pointermove", onPointerMove, true);
   canvas.addEventListener("pointerup", onPointerUp, true);
+  canvas.addEventListener("pointercancel",()=>endPaint(false),true);
   canvas.addEventListener("contextmenu", (ev) => {
     ev.preventDefault();
     const state = useLumen.getState();
@@ -1488,10 +1626,11 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       marquee.remove();
       lassoSvg.remove();
       pmrem.dispose();
-      env.dispose();
+      for (const target of environments.values()) target.dispose();
       composer.dispose();
       for (const entry of entries.values()) disposeEntry(entry);
       for (const mat of materials.values()) mat.dispose();
+      maskedClay.dispose();
       for (const tex of textures.values()) tex.dispose();
       transform.dispose();
       orbit.dispose();

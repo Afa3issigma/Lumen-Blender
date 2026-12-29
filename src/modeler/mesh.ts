@@ -2,6 +2,9 @@ export type PolyMesh = {
   pos: number[];
   faces: number[][];
   uvs?: number[][][];
+  seams?:string[];
+  normalWeight?:number;
+  mask?:number[];
 };
 
 export type Vec3 = [number, number, number];
@@ -16,6 +19,8 @@ export function cloneMesh(mesh: PolyMesh): PolyMesh {
   return {
     pos: mesh.pos.slice(),
     faces: mesh.faces.map((f) => f.slice()),
+    normalWeight:mesh.normalWeight,
+    seams:mesh.seams?.slice(),mask:mesh.mask?.slice(),
     uvs: mesh.uvs?.map((f) => f.map((uv) => uv.slice() as [number, number])),
   };
 }
@@ -152,7 +157,7 @@ export function vertexNormals(mesh: PolyMesh): Float32Array {
     for (let k = 1; k < f.length - 1; k++) {
       area += len(cross(sub(v3(mesh, f[k]), v3(mesh, f[0])), sub(v3(mesh, f[k + 1]), v3(mesh, f[0])))) * 0.5;
     }
-    const w = Math.max(area, EPS);
+    const w = Math.pow(Math.max(area, EPS),mesh.normalWeight??1);
     for (const i of f) {
       acc[i * 3] += fn[0] * w;
       acc[i * 3 + 1] += fn[1] * w;
@@ -345,9 +350,10 @@ export function insetFaces(mesh: PolyMesh, faceIndices: number[], distance: numb
 
 type EdgeRef = { fi: number; corner: number; a: number; b: number };
 
-export function bevelAll(mesh: PolyMesh, distance: number): PolyMesh {
+export function bevelAll(mesh: PolyMesh, distance: number,segments=1,profile=0.5): PolyMesh {
   if (distance <= EPS) return cloneMesh(mesh);
   const faces = mesh.faces;
+  const rims=new Map<number,number[]>();
   const insetIds: number[][] = [];
   const pos = [] as number[];
   const scratch: PolyMesh = { pos: mesh.pos.slice(), faces };
@@ -392,9 +398,21 @@ export function bevelAll(mesh: PolyMesh, distance: number): PolyMesh {
       aSide = i1a;
       bSide = i1b;
     }
-    const quad = [i0a, i0b, bSide, aSide];
-    const prefer = norm(sub(faceCentroid(built, quad), v3(mesh, r0.a)));
-    built.faces.push(orientFace(built, quad, prefer));
+    let left=i0a,right=i0b;
+    const steps=Math.min(8,Math.max(1,Math.round(segments)));
+    const arc=(a:number,b:number,v:number,t:number)=>{
+      if(t===1)return b;
+      const q=lerp(v3(built,a),v3(built,b),t);
+      const id=addV(pos,lerp(q,v3(mesh,v),4*t*(1-t)*profile*0.85));
+      const ids=rims.get(v)??[];ids.push(id);rims.set(v,ids);
+      return id;
+    };
+    const prefer=add(faceNormal(mesh,faces[r0.fi]),faceNormal(mesh,faces[r1.fi]));
+    for(let j=1;j<=steps;j++){
+      const l=arc(i0a,aSide,r0.a,j/steps),r=arc(i0b,bSide,r0.b,j/steps);
+      built.faces.push(orientFace(built,[left,right,r,l],prefer));
+      left=l;right=r;
+    }
   }
   const vertFaces = new Map<number, { fi: number; corner: number }[]>();
   for (let fi = 0; fi < faces.length; fi++) {
@@ -418,6 +436,11 @@ export function bevelAll(mesh: PolyMesh, distance: number): PolyMesh {
       return Math.atan2(dot(dp, b), dot(dp, t)) - Math.atan2(dot(dq, b), dot(dq, t));
     });
     const face = sorted.map((r) => insetIds[r.fi][r.corner]);
+    if(rims.has(vi)){
+      face.push(...rims.get(vi)!);
+      const angle=(id:number)=>{const d=sub(v3(built,id),origin);return Math.atan2(dot(d,b),dot(d,t));};
+      face.sort((a,b)=>angle(a)-angle(b));
+    }
     built.faces.push(orientFace(built, face, n));
   }
   return matchOrientation(mesh, weld(built, 1e-5));
@@ -505,6 +528,7 @@ export function cutPlane(mesh: PolyMesh, point: Vec3, normal: Vec3): PolyMesh {
     const p = v3({ pos, faces: [] }, i);
     return dot(sub(p, point), n);
   };
+  const sources=new Map<number,[number,number,number]>();
   const isect = new Map<string, number>();
   const intersection = (a: number, b: number) => {
     const key = edgeKey(a, b);
@@ -515,12 +539,24 @@ export function cutPlane(mesh: PolyMesh, point: Vec3, normal: Vec3): PolyMesh {
     const t = sa / (sa - sb);
     const p = lerp(v3({ pos, faces: [] }, a), v3({ pos, faces: [] }, b), t);
     const id = addV(pos, p);
+    sources.set(id,[a,b,t]);
     isect.set(key, id);
     return id;
   };
   const faces: number[][] = [];
   const tol = 1e-6;
-  for (const f of mesh.faces) {
+  const uvs:number[][][]|undefined=mesh.uvs?[]:undefined;
+  for (const [fi,f] of mesh.faces.entries()) {
+    const push=(face:number[])=>{
+      faces.push(face);
+      const loop=mesh.uvs?.[fi];
+      if(loop)uvs?.push(face.map(i=>{
+        const src=sources.get(i);
+        if(!src)return loop[f.indexOf(i)];
+        const [a,b,t]=src,x=loop[f.indexOf(a)],y=loop[f.indexOf(b)];
+        return x.map((v,j)=>v+(y[j]-v)*t);
+      }));
+    };
     const sides = f.map((i) => sideOf(i));
     let crosses = false;
     for (let i = 0; i < f.length; i++) {
@@ -528,7 +564,7 @@ export function cutPlane(mesh: PolyMesh, point: Vec3, normal: Vec3): PolyMesh {
       if ((sides[i] > tol && sides[j] < -tol) || (sides[i] < -tol && sides[j] > tol)) crosses = true;
     }
     if (!crosses) {
-      faces.push(f.slice());
+      push(f.slice());
       continue;
     }
     const above: number[] = [];
@@ -553,10 +589,10 @@ export function cutPlane(mesh: PolyMesh, point: Vec3, normal: Vec3): PolyMesh {
     };
     const A = clean(above);
     const B = clean(below);
-    if (A) faces.push(A);
-    if (B) faces.push(B);
+    if (A) push(A);
+    if (B) push(B);
   }
-  return { pos, faces };
+  return { pos, faces,uvs };
 }
 
 function clusterMerge(mesh: PolyMesh, groups: number[][]): PolyMesh {
@@ -781,7 +817,7 @@ export function laplacianSmooth(mesh: PolyMesh, indices: number[] | null, factor
       next[i * 3 + 1] = pos[i * 3 + 1] + (y - pos[i * 3 + 1]) * f;
       next[i * 3 + 2] = pos[i * 3 + 2] + (z - pos[i * 3 + 2]) * f;
     }
-    pos.splice(0, pos.length, ...next);
+    for(let i=0;i<pos.length;i++)pos[i]=next[i];
   }
   return { pos, faces: mesh.faces.map((face) => face.slice()), uvs: mesh.uvs };
 }
@@ -912,7 +948,7 @@ export function arrayMesh(mesh: PolyMesh, count: number, offset: Vec3): PolyMesh
     }
     for (const f of mesh.faces) faces.push(f.map((idx) => idx + base * i));
   }
-  return { pos, faces };
+  return {pos,faces,uvs:mesh.uvs?Array.from({length:c},()=>mesh.uvs!).flat():undefined};
 }
 
 export function solidify(mesh: PolyMesh, thickness: number): PolyMesh {
@@ -1069,6 +1105,8 @@ export function flipFaces(mesh: PolyMesh, faceIndices: number[] | null): PolyMes
   return {
     pos: mesh.pos.slice(),
     faces: mesh.faces.map((f, i) => (!set || set.has(i) ? f.slice().reverse() : f.slice())),
+    normalWeight:mesh.normalWeight,
+    seams:mesh.seams?.slice(),mask:mesh.mask?.slice(),
     uvs: mesh.uvs?.map((loop, i) => !set || set.has(i) ? loop.slice().reverse() : loop.slice()),
   };
 }
@@ -1097,7 +1135,7 @@ export function transformMesh(mesh: PolyMesh, matrix: number[]): PolyMesh {
     pos[i + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
     pos[i + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
   }
-  return { pos, faces: mesh.faces.map((f) => f.slice()) };
+  return { ...mesh,pos, faces: mesh.faces.map((f) => f.slice()) };
 }
 
 export function joinMeshes(meshes: PolyMesh[]): PolyMesh {
@@ -1105,10 +1143,10 @@ export function joinMeshes(meshes: PolyMesh[]): PolyMesh {
   const faces: number[][] = [];
   for (const m of meshes) {
     const base = (pos.length / 3) | 0;
-    pos.push(...m.pos);
+    for(const x of m.pos)pos.push(x);
     for (const f of m.faces) faces.push(f.map((i) => i + base));
   }
-  return { pos, faces };
+  return {pos,faces,uvs:meshes.every(m=>m.uvs)?meshes.flatMap(m=>m.uvs!):undefined};
 }
 
 export function boxUnwrap(mesh: PolyMesh): PolyMesh {
@@ -1243,7 +1281,7 @@ export function buildRenderArrays(mesh: PolyMesh, smooth: boolean, ao: boolean):
           else if (ay >= ax && ay >= az) uvs.push(x, z);
           else uvs.push(x, y);
         }
-        const shade = aoV ? aoV[vi] : 1;
+        const shade=(aoV?aoV[vi]:1)*(1-.85*(mesh.mask?.[vi]??0));
         colors.push(shade, shade, shade);
       }
       triFace.push(fi);
