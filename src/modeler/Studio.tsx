@@ -1,0 +1,242 @@
+import { useState, useRef, useEffect } from "react";
+import { useLumen } from "./store";
+import { defaults, type RenderOptions } from "./studioCore";
+
+function fileURL(f: File) {
+  return new Promise<string>((ok, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => ok(String(reader.result));
+    reader.onerror = () => fail(Error("Image read failed."));
+    reader.readAsDataURL(f);
+  });
+}
+export function Studio() {
+  const s = useLumen();
+  const config = { ...defaults, ...s.doc.settings.studio };
+  const { frameStart, frameEnd, fps } = s.doc.settings;
+  const [start, first] = useState(frameStart),
+    [end, last] = useState(frameEnd);
+  const [message, report] = useState(""),
+    [preview, show] = useState(""),
+    [busy, working] = useState(false);
+  const task = useRef<AbortController | null>(null);
+  useEffect(() => () => task.current?.abort(), []);
+  useEffect(
+    () => () => {
+      if (preview) URL.revokeObjectURL(preview);
+    },
+    [preview],
+  );
+  function set(p: Partial<RenderOptions>) {
+    s.editDoc((d) => {
+      d.settings.studio = { ...defaults, ...d.settings.studio, ...p };
+    });
+  }
+  async function render(sequence: boolean) {
+    const controller = new AbortController();
+    task.current = controller;
+    working(true);
+    report("Loading renderer…");
+    try {
+      const { renderJob } = await import("./render");
+      const { blob, warning } = await renderJob(
+        s.doc,
+        config,
+        sequence ? start : s.frame,
+        sequence ? end : s.frame,
+        controller.signal,
+        report,
+      );
+      controller.signal.throwIfAborted();
+      const url = URL.createObjectURL(blob),
+        png = blob.type === "image/png";
+      if (png) show(url);
+      else setTimeout(() => URL.revokeObjectURL(url), 60000);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = png ? "lumen-" + (sequence ? start : s.frame) + ".png" : "lumen-" + fps + "fps.zip";
+      a.click();
+      report((png ? "PNG ready" : "PNG sequence ready") + " · " + (blob.size / 1024).toFixed(1) + " KB " + warning);
+    } catch (err) {
+      report(controller.signal.aborted ? "Render cancelled." : String(err));
+    } finally {
+      working(false);
+      task.current = null;
+    }
+  }
+  const toggle = (k: keyof RenderOptions, label: string) => (
+    <label className="lm-row">
+      <input type="checkbox" checked={!!config[k]} onChange={(e) => set({ [k]: e.target.checked })} />
+      {label}
+    </label>
+  );
+  const number = (k: keyof RenderOptions, label: string, min: number, max: number, step = 1) => (
+    <label className="lm-row">
+      {label}
+      <input
+        type="number"
+        className="lm-field"
+        value={Number(config[k])}
+        min={min}
+        max={max}
+        step={step}
+        onChange={(e) => set({ [k]: +e.target.value })}
+      />
+    </label>
+  );
+  return (
+    <div className="studio">
+      <div className="lm-block">
+        <b>
+          Camera render · {config.width} × {config.height}
+        </b>
+        <div>
+          <button className="lm-chip on" disabled={busy} onClick={() => render(false)}>
+            Render PNG
+          </button>
+          <button className="lm-chip" disabled={busy || config.path} onClick={() => render(true)}>
+            Export frames
+          </button>
+          {busy && (
+            <button className="lm-chip" onClick={() => task.current?.abort()}>
+              Cancel
+            </button>
+          )}
+        </div>
+        <p role="status">{message}</p>
+        {preview && (
+          <a href={preview} download="lumen.png">
+            <img className="still" src={preview} alt="Last camera render" />
+          </a>
+        )}
+      </div>
+      <fieldset disabled={busy}>
+        <div className="lm-block">
+          <select
+            aria-label="Scene camera"
+            className="lm-field"
+            value={config.camera}
+            onChange={(e) => set({ camera: e.target.value })}
+          >
+            <option value="">First scene camera</option>
+            {s.doc.objects
+              .filter((o) => o.kind === "camera")
+              .map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+          </select>
+          {toggle("orthographic", "Orthographic lens")}
+          {config.orthographic && number("span", "Vertical span", 0.01, 1000, 0.5)}
+          {[
+            [640, 360],
+            [1280, 720],
+            [1920, 1080],
+            [3840, 2160],
+            [1080, 1080],
+          ].map(([width, height]) => (
+            <button key={width} className="lm-chip" onClick={() => set({ width, height })}>
+              {width}×{height}
+            </button>
+          ))}
+          {number("width", "Width", 16, 8192)}
+          {number("height", "Height", 16, 8192)}
+          {toggle("transparent", "Transparent background")}
+          <label className="lm-row">
+            Background & haze
+            <input type="color" value={config.background} onChange={(e) => set({ background: e.target.value })} />
+          </label>
+          <p>
+            Still · frame {s.frame}{" "}
+            <button className="lm-chip" onClick={() => s.patchUi({ timelineOpen: !s.timelineOpen, playing: false })}>
+              Timeline
+            </button>
+          </p>
+          <label className="lm-row">
+            First frame
+            <input className="lm-field" type="number" value={start} onChange={(e) => first(+e.target.value)} />
+          </label>
+          <label className="lm-row">
+            Last frame
+            <input className="lm-field" type="number" value={end} onChange={(e) => last(+e.target.value)} />
+          </label>
+          <small>Numbered PNGs · {fps} fps · ZIP up to 256 MB. Stay on Studio while rendering.</small>
+        </div>
+        <div className="lm-block">
+          <b>Environment</b>
+          <label className="lm-chip">
+            {config.environment ? "Replace HDR" : "Load HDR sky"}
+            <input
+              hidden
+              type="file"
+              accept=".hdr"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                try {
+                  if (f.size > 24 * 1024 * 1024 || !(await f.slice(0, 12).text()).match(/^#\?(RADIANCE|RGBE)/))
+                    throw Error("Choose a Radiance HDR up to 24 MB.");
+                  set({ environment: await fileURL(f), sky: true });
+                } catch (err) {
+                  report(String(err));
+                }
+              }}
+            />
+          </label>
+          {config.environment && (
+            <button className="lm-chip" onClick={() => set({ environment: "" })}>
+              Reset sky
+            </button>
+          )}
+          {toggle("sky", "Show sky behind scene")}
+          {number("power", "Sky strength", 0, 20, 0.1)}
+          {number("angle", "Rotation °", -360, 360, 5)}
+          {number("exposure", "Exposure", 0.01, 10, 0.1)}
+          <label className="lm-row">
+            Tone mapping
+            <select className="lm-field" value={config.tone} onChange={(e) => set({ tone: e.target.value })}>
+              {["ACES", "AgX", "Reinhard", "Linear"].map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="lm-block">
+          <b>Render engine</b>
+          {toggle("path", "WebGPU path tracing · experimental")}
+          {config.path ? (
+            <>
+              {number("samples", "Samples", 1, 1024)}
+              {number("bounces", "Bounces", 1, 12)}
+              <p>Still images only. Uses WebGL if tracing is unavailable. Screen effects apply to WebGL only.</p>
+            </>
+          ) : (
+            <>
+              {toggle("shadows", "Shadow maps")}
+              {toggle("dof", "Camera depth of field")}
+              {number("ao", "Ambient occlusion", 0, 1, 0.05)}
+              {number("reflection", "Screen reflections", 0, 1, 0.05)}
+              {number("fog", "Distance fog", 0, 1, 0.01)}
+              {number("volume", "Light scattering", 0, 1, 0.01)}
+              {config.volume > 0 && (
+                <small>Uses up to four point or spot lights. Scattering ignores shadow maps.</small>
+              )}
+              {number("bloom", "Bloom", 0, 2, 0.05)}
+              <label className="lm-row">
+                Motion blur
+                <select className="lm-field" value={config.shutter} onChange={(e) => set({ shutter: +e.target.value })}>
+                  {[1, 2, 4, 8].map((n) => (
+                    <option key={n} value={n}>
+                      {n === 1 ? "Off" : n + " samples"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
+        </div>
+      </fieldset>
+    </div>
+  );
+}

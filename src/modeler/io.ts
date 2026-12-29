@@ -98,12 +98,43 @@ function download(filename: string, blob: Blob) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+export const textureFields=["mapUrl","normalUrl","roughnessUrl","metalnessUrl","emissionUrl"] as const;
+
+export async function embeddedImage(file:Blob){
+  if(!file.type.startsWith("image/"))throw Error("Choose an image file.");
+  const url=await new Promise<string>((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result));
+    reader.onerror=()=>reject(Error("Cannot read image."));
+    reader.readAsDataURL(file);
+  });
+  const img=new Image();
+  img.src=url;
+  await img.decode();
+  return url;
+}
+
+export async function packProject(doc:Doc){
+  const portable={...doc,materials:doc.materials.map(m=>({...m}))};
+  for(const m of portable.materials)for(const k of textureFields){
+    const url=m[k];
+    if(!url)continue;
+    try{
+      if(url.startsWith("blob:"))m[k]=await embeddedImage(await (await fetch(url)).blob());
+      else if(url.startsWith("data:image/")){
+        const img=new Image();img.src=url;await img.decode();
+      }else throw Error();
+    }catch{throw Error(m.name+" has a missing "+k+". Use Inspect scene to relink it.");}
+  }
+  saveProject(portable);
+}
+
 export function saveProject(doc: Doc) {
   const blob = new Blob([serializeDoc(doc)], { type: "application/json" });
   download("lumen-project.lumen", blob);
 }
 
-function materialFor(doc: Doc, obj: SceneObject): THREE.MeshStandardMaterial {
+export function materialFor(doc: Doc, obj: SceneObject): THREE.MeshStandardMaterial {
   const src = doc.materials.find((m) => m.id === obj.materialId) ?? doc.materials[0];
   const baked=src?.useNodes?bakeMaterial(src):src;
   return new THREE.MeshPhysicalMaterial({

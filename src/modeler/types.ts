@@ -129,6 +129,7 @@ export type PrimitiveSpec = {
 export type JointBinding = { joints:string[]; inverses:number[][]; indices:number[]; weights:number[] };
 
 export type SceneObject = {
+  collection?: string;
   id: string;
   name: string;
   kind: "mesh" | "light" | "camera" | "empty" | "armature";
@@ -170,6 +171,7 @@ export type SceneObject = {
 export type GeoAsset = { detail?:import("./detail").Detail;layers?:import("./detail").Layer[];activeLayer?:number;mesh: PolyMesh; rev: number };
 
 export type DocSettings = {
+  studio?:import("./studioCore").RenderOptions;
   fps: number;
   frameStart: number;
   frameEnd: number;

@@ -1,5 +1,31 @@
 # Lumen release history
 
+## 1.6.0 Studio
+
+### Rendering
+
+- ✅ Open **Rendering → Studio** to select a scene camera and render the timeline frame without the editor grid, gizmos or outlines. Choose perspective or orthographic projection, exact pixel dimensions, a transparent background or a sky, and a tone mapper.
+- ✅ Load a Radiance HDR environment, rotate it and control its strength. The WebGL camera renderer supports shadows, screen-space ambient occlusion and reflections, bloom, distance fog, point and spot light scattering, camera focus and temporal motion blur. Studio controls affect the downloaded image and last render preview. The main editor keeps its interactive shading.
+- ✅ **Export frames** produces a ZIP of numbered PNGs. Import the sequence in a video editor at the project's fps. The first and last frames are inclusive. A one-frame selection downloads a single PNG. Use Cancel to stop a batch between samples. Leaving Studio cancels the job.
+
+### Assets and performance
+
+- ✅ Save a mesh with its modifiers and material in **Assets → Local mesh library**. Search by name or tags. Insert a separate copy or choose Linked to share the same geometry and material among linked inserts in one project.
+- ✅ **Assets → Optimize** can merge matching materials, compress the shared base color texture to WebP or reduce a mesh in a background worker. Generate LODs targets 50%, 25% and 12.5% of the evaluated triangle count. The new objects start hidden. Choose the desired level in the Outliner. The original stays editable.
+- ✅ The Studio WebGL renderer batches compatible linked geometry using instancing. Viewport statistics include an estimate of mesh buffers and loaded image memory. Navigation can temporarily reduce pixel density for complex scenes.
+- ✅ Use **File → Inspect scene** to relink missing base, normal, roughness, metalness or emission images. **File → Export → Pack project** checks these textures and embeds temporary image references in a portable .lumen file.
+
+### Workspace
+
+- ✅ Search the Outliner by name, type or collection. Select or isolate matches and use **Collect selection** to group objects without changing transform parents. Choose a camera inset for a second live view.
+- ✅ Adjust panel and accent colors in Appearance, resize the sidebar and remap single-letter commands in File → Shortcuts. These preferences and the local asset library are saved in this browser.
+
+### Limits
+
+WebGPU path tracing is experimental, applies to stills only and requires a hardware adapter. Lumen reports when it falls back to WebGL. Screen effects use visible image data. Scattering uses up to four point or spot lights without volumetric shadows. Motion blur samples the animation across one frame. Output limits are 16 megapixels per image, 600 frames per batch and 256 MB of encoded PNGs. Device memory may impose lower limits. Audio is separate.
+
+LOD copies have baked modifiers. Boundaries and UV seams may prevent further simplification. Level selection is manual. Use a .lumen project for rigs, animation, simulation caches, shape keys or modifiers with external object dependencies. Linked library inserts share data inside the destination project only.
+
 ## 1.5.0 Motion
 
 ### Animation workspace

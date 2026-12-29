@@ -372,3 +372,9 @@
 .motion-tools select,.motion-tools input{max-width:100%}
 .motion-tools .lm-row{flex-wrap:wrap;margin:5px 0}
 .motion-tools .lm-chip{margin:2px}
+.studio fieldset{border:none;padding:0;margin:0;min-width:0}
+.studio .lm-row{margin:5px 0;justify-content:space-between}
+.studio input[type=number],.studio .lm-row select{width:92px}
+.studio .still{width:100%;max-height:220px;object-fit:contain;background:repeating-conic-gradient(#333 0 25%,#222 0 50%) 0/16px 16px}
+.studio p{overflow-wrap:anywhere}
+.studio b{display:block;margin:5px 0}

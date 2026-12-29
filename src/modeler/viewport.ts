@@ -32,7 +32,7 @@ import {
 import { useLumen, type LumenState } from "./store";
 import type { MaterialAsset, SceneObject } from "./types";
 
-export type Stats = { fps: number; triangles: number; calls: number };
+export type Stats = { mb:string;fps: number; triangles: number; calls: number };
 
 type Entry = {
   group: THREE.Group;
@@ -60,6 +60,7 @@ const wireInvisible = new THREE.MeshBasicMaterial({ transparent: true, opacity: 
 export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) => void) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: false, powerPreference: "high-performance" });
   RectAreaLightUniformsLib.init();
+  renderer.info.autoReset=false;
   renderer.setClearColor(0x2b2b2b, 1);
   renderer.shadowMap.enabled = false;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -254,14 +255,35 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     return map[hit.faceIndex] ?? -1;
   }
 
+  function releaseHelper(helper?:THREE.Object3D) {
+    helper?.traverse(child=>{
+      if(child instanceof THREE.Mesh||child instanceof THREE.Line){
+        child.geometry.dispose();
+        for(const mat of Array.isArray(child.material)?child.material:[child.material])mat.dispose();
+      }
+      if(child instanceof THREE.PointLight||child instanceof THREE.SpotLight||child instanceof THREE.DirectionalLight)child.shadow.dispose();
+    });
+    helper?.removeFromParent();
+  }
   function disposeEntry(entry: Entry) {
     entry.mesh.geometry.dispose();
     entry.edges.geometry.dispose();
-    entry.helper?.traverse((o) => {
-      const m = o as THREE.Mesh;
-      m.geometry?.dispose?.();
-    });
+    (entry.edges.material as THREE.Material).dispose();
+    releaseHelper(entry.helper);
+    entry.group.userData.lightTarget?.removeFromParent();
     entry.group.removeFromParent();
+  }
+  function estimatedMemory(){
+    let bytes=0;
+    for(const {mesh,edges} of entries.values())for(const g of [mesh.geometry,edges.geometry]){
+      for(const attr of Object.values(g.attributes))bytes+=attr.array.byteLength;
+      bytes+=g.index?.array.byteLength??0;
+    }
+    for(const tex of new Set([...textures.values(),...Array.from(materials.values(),m=>m.map)])){
+      const img=tex?.image as {width:number;height:number}|undefined;
+      if(img?.width&&img?.height)bytes+=img.width*img.height*4*(tex?.generateMipmaps?4/3:1);
+    }
+    return (bytes/1048576).toFixed(1);
   }
 
   function textureFrom(url: string, color = false): THREE.Texture {
@@ -385,6 +407,13 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       if (uniforms?.aperture) uniforms.aperture.value = (camObj.aperture ?? 0.02) * 0.01;
     }
 
+    if(materials.size){
+      const live=new Set(state.doc.materials.map(m=>m.id));
+      for(const [id,m] of materials)if(!live.has(id)){
+        if(m.map instanceof THREE.CanvasTexture)m.map.dispose();
+        m.dispose();materials.delete(id);
+      }
+    }
     if(textures.size>0){
       const used=new Set<string>();
       for(const m of state.doc.materials)for(const url of [m.mapUrl,m.normalUrl,m.roughnessUrl,m.metalnessUrl,m.emissionUrl])if(url)used.add(url);
@@ -500,13 +529,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     const oldTarget = entry.group.userData.lightTarget as THREE.Object3D | undefined;
     if (oldTarget) scene.remove(oldTarget);
     entry.group.userData.lightTarget = undefined;
-    if (entry.helper) {
-      entry.helper.traverse((o) => {
-        const m = o as THREE.Mesh;
-        m.geometry?.dispose?.();
-      });
-      entry.helper.removeFromParent();
-    }
+    releaseHelper(entry.helper);
     const g = new THREE.Group();
     entry.group.add(g);
     entry.helper = g;
@@ -1134,6 +1157,8 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     dirty=true;
   }
   function onPointerDown(ev: PointerEvent) {
+    const bounds=canvas.getBoundingClientRect();
+    if(insetSize[0]&&bounds.right-ev.clientX<insetSize[0]+10&&bounds.bottom-ev.clientY<insetSize[1]+10)return;
     if (transform.dragging || transform.axis) return;
     if (ev.button === 1 || (ev.button === 0 && ev.altKey)) {
       beginNav(ev, ev.shiftKey ? "pan" : "orbit");
@@ -1442,10 +1467,11 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     dirty = true;
   });
   orbit.addEventListener("start", () => {
-    const next = 1;
+    const next = renderer.info.render.triangles>250000||fps<25?.7:1;
     if (next !== liveRatio) {
       liveRatio = next;
       renderer.setPixelRatio(next);
+      composer.setPixelRatio(next);
       resize();
     }
     useLumen.getState().patchUi({ tutorialStep: Math.max(useLumen.getState().tutorialStep, 1) });
@@ -1455,6 +1481,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     if (next !== liveRatio) {
       liveRatio = next;
       renderer.setPixelRatio(next);
+      composer.setPixelRatio(next);
       resize();
     }
     dirty = true;
@@ -1473,7 +1500,33 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   const unsub = useLumen.subscribe(() => sync());
   sync();
 
+  const insetCamera=new THREE.PerspectiveCamera(45,16/9,.01,10000);
+  let insetSize=[0,0];
+  function drawInset(state:LumenState){
+    insetSize=[0,0];
+    const obj=state.inset&&state.doc.objects.find(x=>x.id===state.inset&&x.kind==="camera");
+    if(!obj)return;
+    const entry=entries.get(obj.id);if(!entry)return;
+    const w=Math.floor(Math.min(320,canvas.clientWidth*.34,canvas.clientHeight*.65)),h=Math.floor(w*9/16);
+    if(w<90)return;
+    insetSize=[w,h];
+    entry.group.getWorldPosition(insetCamera.position);entry.group.getWorldQuaternion(insetCamera.quaternion);
+    insetCamera.fov=obj.fov??45;insetCamera.updateProjectionMatrix();
+    const rect=renderer.getViewport(new THREE.Vector4());
+    const previous=entry.helper?.visible;
+    if(entry.helper)entry.helper.visible=false;
+    try{
+      renderer.setScissorTest(true);
+      renderer.setScissor(canvas.clientWidth-w-10,10,w,h);
+      renderer.setViewport(canvas.clientWidth-w-10,10,w,h);
+      renderer.clear();renderer.render(scene,insetCamera);
+    }finally{
+      renderer.setScissorTest(false);renderer.setViewport(rect);
+      if(entry.helper)entry.helper.visible=previous??true;
+    }
+  }
   const shotCamera=new THREE.PerspectiveCamera(45,1,.01,10000);
+  let lastStatsRevision=-1;
   let previousTime = performance.now();
   let acc = 0;
   renderer.setAnimationLoop((time) => {
@@ -1506,7 +1559,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       fps = Math.round((frames * 1000) / (now - lastFps));
       frames = 0;
       lastFps = now;
-      onStats({ fps, triangles: renderer.info.render.triangles, calls: renderer.info.render.calls });
+
     }
     const shot=state.timelineOpen && (state.preview||state.playing) && state.shot
       ? state.doc.objects.find(o=>o.id===state.shot&&o.kind==="camera") : undefined;
@@ -1517,6 +1570,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       shotCamera.aspect=persp.aspect;shotCamera.fov=shot.fov??45;shotCamera.updateProjectionMatrix();
       if(rig.helper)rig.helper.visible=false;
     }
+    renderer.info.reset();
     const view=rig?shotCamera:camera;
     if (state.shading === "rendered"){
       renderPass.camera=view;
@@ -1526,6 +1580,11 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       (bokeh as unknown as {camera:THREE.Camera}).camera=camera;
     } else renderer.render(scene, view);
     if(rig?.helper)rig.helper.visible=true;
+    if(frames===0||lastStatsRevision!==state.revision){
+      lastStatsRevision=state.revision;
+      onStats({fps,mb:estimatedMemory(),triangles:renderer.info.render.triangles,calls:renderer.info.render.calls});
+    }
+    drawInset(state);
     dirty = false;
   });
 
@@ -1676,7 +1735,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       lassoSvg.remove();
       pmrem.dispose();
       for (const target of environments.values()) target.dispose();
-      composer.dispose();
+      bloom.dispose();bokeh.dispose();output.dispose();composer.dispose();
       for (const entry of entries.values()) disposeEntry(entry);
       for (const mat of materials.values()) mat.dispose();
       maskedClay.dispose();

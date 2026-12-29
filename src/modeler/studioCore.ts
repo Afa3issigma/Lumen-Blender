@@ -1,0 +1,178 @@
+import { uid, type Doc, type SceneObject, type GeoAsset, type MaterialAsset } from "./types";
+import { sampleObject } from "./anim";
+import { evaluateMesh } from "./evaluate";
+import { cloneMesh, type PolyMesh } from "./mesh";
+
+export const defaults = {
+  width: 1280,
+  height: 720,
+  camera: "",
+  orthographic: false,
+  span: 6,
+  transparent: false,
+  background: "#242933",
+  environment: "",
+  sky: false,
+  power: 1,
+  angle: 0,
+  exposure: 1,
+  tone: "ACES",
+  shadows: true,
+  bloom: 0.15,
+  ao: 0.45,
+  reflection: 0,
+  volume: 0,
+  fog: 0,
+  dof: true,
+  shutter: 1,
+  path: false,
+  samples: 32,
+  bounces: 4,
+};
+export type RenderOptions = typeof defaults;
+export function frameDoc(doc: Doc, frame: number): Doc {
+  return {
+    ...doc,
+    objects: doc.objects.map((o) => {
+      const pose = sampleObject(o, frame, doc.settings.interp);
+      return {
+        ...o,
+        position: pose.position ?? o.position,
+        rotation: pose.rotation ?? o.rotation,
+        scale: pose.scale ?? o.scale,
+        bones: o.bones?.map((b) => ({ ...b, rotation: pose.boneRot[b.id] ?? b.rotation })),
+      };
+    }),
+  };
+}
+export function renderRange(config: RenderOptions, start: number, end: number) {
+  const { width: w, height: h } = config;
+  if (![w, h, start, end].every(Number.isInteger) || w < 16 || h < 16 || w > 8192 || h > 8192 || w * h > 16777216)
+    throw Error("Choose whole dimensions from 16 to 8192 and up to 16 megapixels.");
+  if (start < 1 || end < start || end - start >= 600) throw Error("Choose 1–600 consecutive frames.");
+  if (
+    ![1, 2, 4, 8].includes(config.shutter) ||
+    !Number.isInteger(config.samples) ||
+    config.samples < 1 ||
+    config.samples > 1024 ||
+    !Number.isInteger(config.bounces) ||
+    config.bounces < 1 ||
+    config.bounces > 12
+  )
+    throw Error("Check shutter samples, path samples and bounces.");
+  if (
+    config.span <= 0 ||
+    config.exposure <= 0 ||
+    config.power < 0 ||
+    config.fog < 0 ||
+    config.volume < 0 ||
+    config.volume > 1 ||
+    config.reflection < 0 ||
+    config.reflection > 1 ||
+    config.ao < 0 ||
+    config.ao > 1 ||
+    config.bloom < 0
+  )
+    throw Error("Check the lens and lighting values.");
+  if (config.path && start !== end) throw Error("Path tracing is available for stills. Switch to WebGL for animation.");
+  return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+}
+export type Asset = {
+  id: string;
+  name: string;
+  tags: string;
+  geometry: GeoAsset;
+  material?: MaterialAsset;
+  object: SceneObject;
+};
+export function captureAsset(doc: Doc, o: SceneObject, name: string, tags: string): Asset {
+  if (!o.geometryId || !name.trim()) throw Error("Select a mesh and give the asset a name.");
+  if (o.skin || o.jointBinding || o.cache || o.shapes?.length || o.modifiers.some((m) => m.targetId))
+    throw Error("Save a project for rigs, cached motion, shape keys or modifiers that refer to other objects.");
+  const geometry = doc.geometries[o.geometryId];
+  const object = {
+    ...o,
+    name: name.trim(),
+    position: [0, 0, 0] as [number, number, number],
+    keyframes: [],
+    otherClips: undefined,
+    clipName: undefined,
+    body: undefined,
+    collection: undefined,
+    parentId: null,
+    locked: false,
+    visible: true,
+  };
+  return structuredClone({
+    id: uid("asset"),
+    name: object.name,
+    tags,
+    geometry,
+    material: doc.materials.find((m) => m.id === o.materialId),
+    object,
+  });
+}
+export function insertAsset(doc: Doc, asset: Asset, linked: boolean) {
+  const a = structuredClone(asset),
+    key = "library_" + a.id;
+  const geometryId = linked ? key : uid("geo");
+  doc.geometries[geometryId] ??= a.geometry;
+  let materialId = doc.materials[0]?.id;
+  if (a.material) {
+    materialId = linked ? key : uid("mat");
+    if (!doc.materials.some((m) => m.id === materialId)) doc.materials.push({ ...a.material, id: materialId });
+  }
+  const id = uid("obj");
+  doc.objects.push({
+    ...a.object,
+    id,
+    geometryId,
+    materialId,
+    position: [...doc.cursor],
+    modifiers: a.object.modifiers.map((m) => ({ ...m, id: uid("mod") })),
+  });
+  return id;
+}
+export function duplicateMaterials(doc: Doc) {
+  const seen = new Map<string, string>(),
+    redirect = new Map<string, string>();
+  for (const m of doc.materials) {
+    const { id, name, nodes, links, ...props } = m;
+    const ref = (key: string) => nodes.findIndex((n) => n.id === key);
+    const key = JSON.stringify([
+      Object.entries(props).sort(([a], [b]) => a.localeCompare(b)),
+      nodes.map(({ id, ...rest }) => rest),
+      links.map((l) => ({ input: l.input, from: ref(l.from), to: ref(l.to) })),
+    ]);
+    if (seen.has(key) && !id.startsWith("library_")) redirect.set(id, seen.get(key)!);
+    else seen.set(key, id);
+  }
+  return redirect;
+}
+export function mergeMaterials(doc: Doc) {
+  const remap = duplicateMaterials(doc);
+  for (const o of doc.objects) if (o.materialId && remap.has(o.materialId)) o.materialId = remap.get(o.materialId);
+  doc.materials = doc.materials.filter((m) => !remap.has(m.id));
+}
+export function lodSource(doc: Doc, o: SceneObject) {
+  if (!o.geometryId || o.skin || o.jointBinding || o.cache || o.shapes?.length)
+    throw Error("Select an unrigged mesh without shape keys or simulation caches.");
+  return evaluateMesh(o, doc);
+}
+export function installLevels(doc: Doc, source: SceneObject, levels: PolyMesh[]) {
+  if (!levels.length) throw Error("No safe reduction found. Try a denser mesh or unwrap fewer seams.");
+  levels.forEach((mesh, i) => {
+    const geometryId = uid("geo");
+    doc.geometries[geometryId] = { mesh: cloneMesh(mesh), rev: 1 };
+    doc.objects.push({
+      ...source,
+      id: uid("obj"),
+      name: source.name + " · LOD " + (i + 1),
+      geometryId,
+      modifiers: [],
+      primitive: null,
+      visible: false,
+      body: undefined,
+    });
+  });
+}

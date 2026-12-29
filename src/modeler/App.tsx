@@ -1,3 +1,7 @@
+import * as THREE from "three";
+import {Library} from "./Library";
+import {Bindings,Theme,shortcut,applyTheme} from "./Preferences";
+import {Studio} from "./Studio";
 import {MotionTools} from "./MotionTools";
 import { Timeline } from "./Timeline";
 import {Sculpt} from "./Sculpt";
@@ -5,7 +9,7 @@ import {Surface,ShaderEditor,ReferencePlane} from "./Surface";
 import {Modeling,GeometryEditor} from "./Modeling";
 import {WeightEditor} from "./WeightEditor";
 import {History, Inspector} from "./ProjectTools";
-import {serializeDoc} from "./io";
+import {packProject,serializeDoc} from "./io";
 import { version } from "../../package.json";
 import { lazy, Suspense, Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -94,6 +98,7 @@ const WORKSPACES: { id: Workspace; label: string }[] = [
 ];
 
 const TAB_LABEL: Record<RightTab, string> = {
+  studio:"Studio",
   scene: "Outliner",
   props: "Object",
   material: "Material",
@@ -104,7 +109,7 @@ const TAB_LABEL: Record<RightTab, string> = {
   learn: "Learn",
 };
 
-const TABS: RightTab[] = ["scene", "props", "material", "modify", "nodes", "uv", "assets", "learn"];
+const TABS: RightTab[] = ["scene", "props", "material", "modify", "nodes", "uv", "assets", "studio", "learn"];
 const VIEWS: ViewAxis[] = ["front", "back", "left", "right", "top", "bottom"];
 const BRUSHES: Brush[] = ["draw", "smooth", "grab", "inflate", "flatten", "crease", "pinch", "clay"];
 const ELEMS: Elem[] = ["vert", "edge", "face"];
@@ -128,7 +133,7 @@ function applyWorkspace(id: Workspace) {
   if (id === "uv") st.patchUi({ workspace: id, mode: "edit", rightTab: "uv" });
   if (id === "shading") st.patchUi({ workspace: id, mode: "material", rightTab: "nodes", shading: "material" });
   if (id === "animation") st.patchUi({ workspace: id, mode: "object", timelineOpen: true, rightTab: "props" });
-  if (id === "rendering") st.patchUi({ workspace: id, mode: "object", shading: "rendered", rightTab: "props" });
+  if (id === "rendering") st.patchUi({ workspace: id, mode: "object", shading: "rendered", rightTab: "studio" });
 }
 
 function hint(s: { mode: Mode; tool: string; elem: Elem; selectMode: SelectMode; brush: Brush }) {
@@ -159,7 +164,9 @@ export function ModelerApp() {
   const statsRef = useRef<HTMLSpanElement>(null);
   const [query, setQuery] = useState("");
   const [recoverDoc, setRecoverDoc] = useState<string | null>(null);
-  const [sideW, setSideW] = useState(300);
+  const [sideW, setSideW] = useState(()=>Number(localStorage.getItem("lumen.panelWidth"))||300);
+  useEffect(()=>{localStorage.setItem("lumen.panelWidth",String(sideW))},[sideW]);
+  useEffect(applyTheme,[]);
   const [menuOpen, setMenuOpen] = useState<BarMenu | null>(null);
 
   useEffect(() => {
@@ -167,7 +174,8 @@ export function ModelerApp() {
     const view = createViewport(canvasRef.current, (next) => {
       const el = statsRef.current;
       if (!el) return;
-      el.textContent = `${next.fps} fps · ${next.triangles.toLocaleString()} tris · ${next.calls} draws`;
+      el.textContent = `${next.fps} fps · ${next.triangles.toLocaleString()} tris · ${next.calls} draws · ~${next.mb} MB`;
+      el.title="Estimated mesh buffers and loaded image textures. Excludes framebuffer and driver overhead.";
     });
     viewRef.current = view;
     return () => view.dispose();
@@ -211,9 +219,9 @@ export function ModelerApp() {
       const el = e.target as HTMLElement | null;
       const tag = el?.tagName;
       if (useLumen.getState().modal === "automate") return;
-      if (tag === "INPUT" || tag === "TEXTAREA" || el?.isContentEditable) return;
+      if (tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA" || el?.isContentEditable) return;
       const st = useLumen.getState();
-      const key = e.key.toLowerCase();
+      const key = shortcut(e);
       if ((e.metaKey || e.ctrlKey) && key === "z") {
         e.preventDefault();
         if (e.shiftKey) st.redo();
@@ -444,6 +452,7 @@ export function ModelerApp() {
             {s.rightTab === "material" && material && <MaterialPanel materialId={material.id} />}
             {s.rightTab === "modify" && <ModifierPanel />}
             {s.rightTab === "assets" && <AssetPanel />}
+            {s.rightTab === "studio" && <Studio/>}
             {s.rightTab === "learn" && <LearnPanel />}
             {s.rightTab === "nodes" && material && <ShaderEditor materialId={material.id} />}
             {s.rightTab === "uv" && <UVEditor key={s.activeId} />}
@@ -583,6 +592,10 @@ function Fold({ title, children }: { title: string; children: ReactNode }) {
 
 function Outliner() {
   const s = useLumen();
+  const [query,search]=useState(""),[group,choose]=useState("")
+  const groups=Array.from(new Set(s.doc.objects.map(o=>o.collection).filter(Boolean))).sort()
+  const rows=s.doc.objects.filter(o=>(!group||o.collection===group)&&(o.name+" "+o.kind+" "+(o.collection??"")).toLowerCase().includes(query.toLowerCase()))
+  const ids=rows.map(o=>o.id)
   return (
     <>
     <Fold title="Viewport">
@@ -590,14 +603,26 @@ function Outliner() {
           <label className="lm-row"><input type="checkbox" checked={s.showGrid} onChange={()=>s.patchUi({showGrid:!s.showGrid})}/> Show grid</label>
           <label className="lm-row">Exposure <input type="range" min="0.1" max="4" step="0.05" value={s.exposure} onChange={e=>s.patchUi({exposure:Number(e.target.value)})}/>{s.exposure.toFixed(2)}</label>
     </Fold>
+    <label className="lm-row">Camera inset<select className="lm-field" value={s.inset??""} onChange={e=>s.patchUi({inset:e.target.value})}>
+    <option value="">Off</option>{s.doc.objects.filter(o=>o.kind==="camera").map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
+    <Theme/>
     <Fold title="Outliner">
+      <input className="lm-field" placeholder="Find object, type or collection" value={query} onChange={e=>search(e.target.value)}/>
+      <select className="lm-field" aria-label="Filter collection" value={group} onChange={e=>choose(e.target.value)}>
+      <option value="">All collections</option>{groups.map(g=><option key={g}>{g}</option>)}</select>
+      <button className="lm-chip" disabled={!ids.length} onClick={()=>s.patchUi({selectedIds:ids,activeId:ids[0],selVerts:[],selFaces:[],selEdges:[]})}>Select results</button>
+      <button className="lm-chip" disabled={!ids.length&&!s.isolated} onClick={()=>s.patchUi({isolated:s.isolated?null:ids})}>{s.isolated?"Exit isolation":"Isolate results"}</button>
+      <button className="lm-chip" disabled={!s.selectedIds.length} onClick={()=>{
+        const name=prompt("Collection for selection · leave blank to remove","")
+        if(name!==null)s.editDoc(d=>{for(const o of d.objects)if(s.selectedIds.includes(o.id))o.collection=name.trim()||undefined},"Updated collection.")
+      }}>Collect selection</button>
       <div className="lm-muted" onDragOver={e=>e.preventDefault()} onDrop={e=>{const id=e.dataTransfer.getData("application/lumen-id");if(id)s.setParent(id,null);}}>Drop here to unparent · transforms stay local</div>
-      {s.doc.objects.map((o) => (
+      {rows.map((o) => (
         <div key={o.id} draggable onDragStart={e=>e.dataTransfer.setData("application/lumen-id",o.id)}
           onDragOver={e=>e.preventDefault()} onDrop={e=>{const id=e.dataTransfer.getData("application/lumen-id");if(id)s.setParent(id,o.id);}}
           className={`lm-row ${s.activeId === o.id ? "on" : ""}`}>
           <button type="button" style={{ flex: 1, textAlign: "left" }} onClick={() => s.selectOnly(o.id)}>
-            {o.name} <span className="lm-muted">{o.kind}{o.parentId && " · child of "+s.doc.objects.find(p=>p.id===o.parentId)?.name}</span>
+            {o.name} <span className="lm-muted">{o.kind}{o.collection&&" · "+o.collection}{o.parentId && " · child of "+s.doc.objects.find(p=>p.id===o.parentId)?.name}</span>
           </button>
           <button type="button" title="Visibility" onClick={() => s.setVisible(o.id, !o.visible)}>
             {o.visible ? <Eye size={14} /> : <EyeOff size={14} />}
@@ -809,34 +834,24 @@ function MaterialBall({ color }: { color: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     if (!ref.current) return;
-    let dead = false;
-    let renderer: { dispose: () => void } | null = null;
-    (async () => {
-      const THREE = await import("three");
-      if (dead || !ref.current) return;
-      const gl = new THREE.WebGLRenderer({ canvas: ref.current, antialias: true, alpha: true });
-      renderer = gl;
-      gl.setSize(120, 90, false);
-      const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(35, 120 / 90, 0.1, 10);
-      camera.position.z = 3.2;
-      scene.add(new THREE.AmbientLight(0xffffff, 0.6));
-      const key = new THREE.DirectionalLight(0xffffff, 2);
-      key.position.set(2, 3, 2);
-      scene.add(key);
-      const mesh = new THREE.Mesh(
-        new THREE.SphereGeometry(0.8, 32, 24),
-        new THREE.MeshPhysicalMaterial({ color, roughness: 0.35, metalness: 0.1 }),
-      );
-      scene.add(mesh);
-      gl.render(scene, camera);
-      mesh.geometry.dispose();
-      mesh.material.dispose();
-    })();
-    return () => {
-      dead = true;
-      renderer?.dispose();
-    };
+    const gl = new THREE.WebGLRenderer({ canvas: ref.current, antialias: true, alpha: true });
+    gl.setSize(120, 90, false);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(35, 120 / 90, 0.1, 10);
+    camera.position.z = 3.2;
+    scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+    const key = new THREE.DirectionalLight(0xffffff, 2);
+    key.position.set(2, 3, 2);
+    scene.add(key);
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.8, 32, 24),
+      new THREE.MeshPhysicalMaterial({ color, roughness: 0.35, metalness: 0.1 }),
+    );
+    scene.add(mesh);
+    gl.render(scene, camera);
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+    return () => gl.dispose();
   }, [color]);
   return <canvas ref={ref} width={120} height={90} style={{ width: 120, height: 90 }} />;
 }
@@ -949,6 +964,7 @@ function AssetPanel() {
   const s = useLumen();
   return (
     <Fold title="Assets">
+      <Library/>
       <p className="lm-muted">Primitives and materials live in this project. Drop a glTF, OBJ, STL, PLY, or FBX file on the window.</p>
       <div className="lm-presets">
         {(Object.keys(PRIMITIVE_BLURB) as PrimitiveSpec["type"][]).map((t) => (
@@ -1038,7 +1054,7 @@ function ExportDialog({ view, onClose }: { view: RefObject<ViewportApi | null>; 
     <div className="lm-overlay" onClick={onClose}>
       <div className="lm-dialog" onClick={(e) => e.stopPropagation()}>
         <h2>Save and export</h2>
-        <p className="lm-muted">Save a .lumen project to keep the whole scene editable. PNG captures the viewport.</p>
+        <p className="lm-muted">Save a .lumen project to keep the whole scene editable. PNG captures the viewport. Open Rendering for a clean camera render or a PNG sequence. Pack project checks images and embeds temporary textures.</p>
         <label><input type="checkbox" checked={onlySelected} onChange={e => setOnlySelected(e.target.checked)} /> Selected meshes only</label>
         <p>{count} visible {count === 1 ? "mesh" : "meshes"} for 3D export</p>
         <p className="lm-muted">Mesh exports omit lights and cameras. GLB and glTF support four joint influences per vertex, preserve parenting and include basic materials, base and normal maps and object keys. Eased tracks are sampled at project fps. Shape sliders export at their current edit values. Vertex caches and audio are omitted. Procedural base color is baked.</p>
@@ -1046,6 +1062,7 @@ function ExportDialog({ view, onClose }: { view: RefObject<ViewportApi | null>; 
         {failure && <p role="alert">{failure}</p>}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           <button type="button" className="lm-chip" onClick={() => saveProject(s.doc)}><Download size={14} /> Lumen project</button>
+          <button className="lm-chip" onClick={()=>run(()=>packProject(s.doc))}>Pack project</button>
           <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportGLTF(s.doc, true, ids))}>GLB</button>
           <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportGLTF(s.doc, false, ids))}>glTF</button>
           <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportOBJ(s.doc, ids))}>OBJ</button>
@@ -1082,7 +1099,7 @@ function ShortcutDialog({ onClose }: { onClose: () => void }) {
   return (
     <div className="lm-overlay" onClick={onClose}>
       <div className="lm-dialog" onClick={(e) => e.stopPropagation()}>
-        <h2>Shortcuts</h2>
+        <h2>Shortcuts</h2><Bindings/><h3>Default bindings</h3>
         {rows.map(([k, v]) => (
           <div key={k} className="lm-row">
             <strong style={{ width: 120 }}>{k}</strong>

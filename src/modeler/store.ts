@@ -57,7 +57,7 @@ import {
   MODIFIER_LABEL,
 } from "./types";
 
-export type RightTab = "scene" | "props" | "material" | "modify" | "assets" | "learn" | "nodes" | "uv";
+export type RightTab = "studio" | "scene" | "props" | "material" | "modify" | "assets" | "learn" | "nodes" | "uv";
 
 type Menu = { x: number; y: number; kind: "view" | "outliner" };
 
@@ -103,6 +103,7 @@ export type LumenState = {
   speed: number;
   exposure: number;
   showGrid: boolean;
+  inset?:string;
   isolated: string[] | null;
   paletteOpen: boolean;
   menu: Menu | null;
@@ -967,7 +968,7 @@ export const useLumen = create<LumenState>((set, get) => {
     setFrame: (frame) => set({ frame, preview:true }),
     loadDoc: (doc, message) => set({
       doc,
-      past: [], isolated: null, playing:false, preview:false, shot:undefined, frame:1, selVerts:[], selEdges:[], selFaces:[],
+      past: [], isolated: null, playing:false, preview:false, shot:undefined,inset:undefined, frame:1, selVerts:[], selEdges:[], selFaces:[],
       future: [],
       revision: get().revision + 1,
       selectedIds: [],
@@ -977,7 +978,7 @@ export const useLumen = create<LumenState>((set, get) => {
     }),
     newScene: () => set({
       doc: defaultDoc(),
-      past: [], isolated: null, playing:false, preview:false, shot:undefined, frame:1, selVerts:[], selEdges:[], selFaces:[],
+      past: [], isolated: null, playing:false, preview:false, shot:undefined,inset:undefined, frame:1, selVerts:[], selEdges:[], selFaces:[],
       future: [],
       revision: get().revision + 1,
       selectedIds: [],

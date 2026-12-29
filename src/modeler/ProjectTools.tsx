@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { idbGet, idbSet, parseProject, serializeDoc } from "./io";
+import { embeddedImage,textureFields,idbGet, idbSet, parseProject, serializeDoc } from "./io";
 import { useLumen } from "./store";
 import { validateMesh } from "./mesh";
 import type { Doc } from "./types";
@@ -157,14 +157,15 @@ export function inspect(doc: Doc) {
 
 export function Inspector({ close }: { close: () => void }) {
   const [report] = useState(() => inspect(useLumen.getState().doc));
-  const [missing, setMissing] = useState<string[]>([]);
+  const [missing, setMissing] = useState<{id:string;name:string;field:typeof textureFields[number]}[]>([]);
+  const [error,failRead]=useState("");
   useEffect(() => {
     const images: HTMLImageElement[] = [];
     for (const m of useLumen.getState().doc.materials) {
-      for (const field of ["mapUrl", "normalUrl"] as const) {
+      for (const field of textureFields) {
         const src = m[field];
         if (!src) continue;
-        const fail = () => setMissing((old) => [...old, m.name + " — unavailable " + field]);
+        const fail = () => setMissing((old) => [...old, {name:m.name,id:m.id,field}]);
         if (!/^(data:image\/|blob:)/.test(src)) {
           fail();
           continue;
@@ -189,9 +190,22 @@ export function Inspector({ close }: { close: () => void }) {
       <p className="lm-muted">
         Checks connectivity, winding, duplicate faces, material references and local image availability.
       </p>
-      {[...report.issues, ...missing].map((line, i) => (
+      {report.issues.map((line, i) => (
         <p key={i}>{line}</p>
       ))}
+      {missing.map(({id,name,field})=><label className="lm-row" key={id+field}>
+        {name} · {field} <span className="lm-chip">Relink</span>
+        <input hidden type="file" accept="image/*" onChange={async e=>{
+          const file=e.target.files?.[0];if(!file)return;
+          try{
+            const src=await embeddedImage(file);
+            useLumen.getState().updateMaterial(id,{[field]:src});
+            setMissing(rows=>rows.filter(x=>x.id!==id||x.field!==field));
+            failRead("");
+          }catch{failRead("Image unavailable. Choose another file.")}
+        }}/>
+      </label>)}
+      {error&&<p role="alert">{error}</p>}
       {!report.issues.length && !missing.length && <p>No issues detected by these checks.</p>}
       <button className="lm-chip" onClick={close}>
         Close
