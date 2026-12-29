@@ -89,7 +89,10 @@ export default function Automate({ close }: { close: () => void }) {
     };
     w.postMessage({
       code: editor.current!.state.doc.toString(),
-      objects: before.doc.objects.map(({ id, name, position, kind, geometryId }) => ({
+      objects: before.doc.objects.map(({ id, name, position, kind, geometryId, rotation, scale }) => ({
+        rotation,
+        scale,
+        faces: geometryId ? before.doc.geometries[geometryId]?.mesh.faces : undefined,
         id,
         name,
         position,
@@ -151,6 +154,42 @@ export default function Automate({ close }: { close: () => void }) {
           <button className="lm-chip on" disabled={busy} onClick={run}>
             Run script
           </button>
+          <button
+            className="lm-chip"
+            onClick={() => {
+              const a = document.createElement("a");
+              a.download = (name.trim() || "macro") + ".js";
+              a.href = URL.createObjectURL(
+                new Blob([editor.current!.state.doc.toString()], { type: "text/javascript" }),
+              );
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+            }}
+          >
+            Export JS
+          </button>
+          <label className="lm-chip">
+            Import JS
+            <input
+              hidden
+              type="file"
+              accept=".js,.txt"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                if (file.size > 500000) {
+                  setOutput("Choose a macro up to 500 KB.");
+                  return;
+                }
+                const code = await file.text(),
+                  view = editor.current;
+                if (!view) return;
+                view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: code } });
+                setName(file.name.replace(/\.(js|txt)$/i, ""));
+                setOutput("Loaded for review. Run script applies changes.");
+              }}
+            />
+          </label>
           JavaScript · 1.5 s execution limit
         </div>
         <pre role="status">{output}</pre>
@@ -158,7 +197,8 @@ export default function Automate({ close }: { close: () => void }) {
           <summary>API reference</summary>
           <p>
             Type lumen. for suggestions. Each object includes its original flat vertices. Faces use zero-based indices.
-            Commands apply in order after the script finishes.
+            Commands apply in order after the script finishes. Use <code>"$last"</code> as the ID of the most recently
+            created object. Generator parameters are count, width, height, detail and seed.
           </p>
           {methods.map(([k, desc]) => (
             <div key={k}>

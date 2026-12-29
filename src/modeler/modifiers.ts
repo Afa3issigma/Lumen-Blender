@@ -1,3 +1,4 @@
+import {generate} from "./generator";
 import {geometryGraph,shrinkwrap} from "./creation";
 import * as THREE from "three";
 import { ADDITION, Brush, DIFFERENCE, Evaluator, INTERSECTION } from "three-bvh-csg";
@@ -28,7 +29,7 @@ function axisIndex(axis: Modifier["axis"]): 0 | 1 | 2 {
 export function applyModifier(mod: Modifier, mesh: PolyMesh, resolveTarget: (id: string) => PolyMesh | null): PolyMesh {
   if (!mod.enabled) return mesh;
   switch (mod.type) {
-    case "geometry": return geometryGraph(mesh,mod.graph??[],mod.output??0);
+    case "geometry": return mod.recipe?generate(mod.recipe):geometryGraph(mesh,mod.graph??[],mod.output??0);
     case "shrinkwrap": {
       if(!mod.targetId)return mesh;
       const target=resolveTarget(mod.targetId);

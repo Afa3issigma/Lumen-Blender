@@ -9,7 +9,7 @@ export type Shading = "wire" | "solid" | "material" | "rendered";
 export type Pivot = "median" | "bbox" | "cursor" | "individual";
 export type Brush = "mask" | "erase" | "draw" | "smooth" | "grab" | "inflate" | "flatten" | "crease" | "pinch" | "clay";
 export type Interp = "linear" | "constant" | "smooth";
-export type Workspace = "layout" | "modeling" | "sculpting" | "uv" | "shading" | "animation" | "rendering";
+export type Workspace = "blueprint" | "generator" | "playground" | "layout" | "modeling" | "sculpting" | "uv" | "shading" | "animation" | "rendering";
 export type SelectMode = "click" | "box" | "lasso";
 export type ViewAxis = "front" | "back" | "left" | "right" | "top" | "bottom";
 
@@ -28,6 +28,7 @@ export type ModifierType =
   | "deform";
 
 export type Modifier = {
+  recipe?:import("./generator").Recipe;
   id: string;
   type: ModifierType;
   enabled: boolean;

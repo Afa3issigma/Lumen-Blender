@@ -7,6 +7,7 @@ export const defaults = {
   width: 1280,
   height: 720,
   camera: "",
+  turntable:false,
   orthographic: false,
   span: 6,
   transparent: false,

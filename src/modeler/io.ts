@@ -8,7 +8,7 @@ import { PLYExporter } from "three/examples/jsm/exporters/PLYExporter.js";
 import { STLExporter } from "three/examples/jsm/exporters/STLExporter.js";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
+
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { evaluateMesh } from "./evaluate";
@@ -206,6 +206,35 @@ export function buildExportRoot(doc: Doc, selected?: string[], preserveSkin = fa
   return root;
 }
 
+async function attachMaps(material:THREE.MeshStandardMaterial,src:Doc["materials"][number]|undefined,loader:THREE.TextureLoader){
+        const maps={map:(src?.useNodes?bakeMaterial(src).mapCanvas?.toDataURL():null)??src?.mapUrl,normalMap:src?.normalUrl,roughnessMap:src?.roughnessUrl,metalnessMap:src?.metalnessUrl,emissiveMap:src?.emissionUrl};
+        for(const field of Object.keys(maps) as (keyof typeof maps)[]){
+          const url=maps[field];
+          if (!url) continue;
+          if (!url.startsWith("data:image/") && !url.startsWith("blob:"))
+            throw Error("Reattach external textures before exporting.");
+          const tex = await loader.loadAsync(url);
+          tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+          if (field === "map"||field==="emissiveMap") tex.colorSpace = THREE.SRGBColorSpace;
+          material[field] = tex;
+        }
+}
+export async function exportUSDZ(doc:Doc,selected?:string[]){
+ const {USDZExporter}=await import("three/examples/jsm/exporters/USDZExporter.js")
+ const root=buildExportRoot(doc,selected)
+ try{
+ const materials=new Map<THREE.MeshStandardMaterial,SceneObject>()
+ root.traverse(x=>{if(x instanceof THREE.Mesh)materials.set(x.material,sources.get(x)!)})
+ const loader=new THREE.TextureLoader()
+ for(const [mat,o] of materials)await attachMaps(mat,doc.materials.find(m=>m.id===o.materialId)??doc.materials[0],loader)
+ const bytes=await new USDZExporter().parseAsync(root)
+ download("lumen.usdz",new Blob([bytes],{type:"model/vnd.usdz+zip"}))
+ }finally{disposeRoot(root)}
+}
+export async function export3MF(doc:Doc,selected?:string[]){
+ const {printArchive}=await import("./formats")
+ download("lumen.3mf",new Blob([printArchive(doc,selected) as BlobPart],{type:"model/3mf"}))
+}
 export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[]) {
   const root = buildExportRoot(doc, selected, true);
   try {
@@ -222,17 +251,7 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[])
       const src = doc.materials.find((m) => m.id === obj.materialId) ?? doc.materials[0];
       if (material && !seen.has(material)) {
         seen.add(material);
-        const maps={map:(src?.useNodes?bakeMaterial(src).mapCanvas?.toDataURL():null)??src?.mapUrl,normalMap:src?.normalUrl,roughnessMap:src?.roughnessUrl,metalnessMap:src?.metalnessUrl,emissiveMap:src?.emissionUrl};
-        for(const field of Object.keys(maps) as (keyof typeof maps)[]){
-          const url=maps[field];
-          if (!url) continue;
-          if (!url.startsWith("data:image/") && !url.startsWith("blob:"))
-            throw Error("Reattach external textures before exporting.");
-          const tex = await loader.loadAsync(url);
-          tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-          if (field === "map"||field==="emissiveMap") tex.colorSpace = THREE.SRGBColorSpace;
-          material[field] = tex;
-        }
+        await attachMaps(material,src,loader);
       }
       for (const clip of [{ name: obj.clipName ?? "Timeline", keys: obj.keyframes }, ...(obj.otherClips ?? [])]) {
         const tracks = clips.get(clip.name) ?? [];
@@ -495,6 +514,7 @@ async function fileToUrl(file: File): Promise<string> {
 export async function importFile(
   file: File,
   fps = 24,
+  files:File[]=[file],
 ): Promise<{ objects: SceneObject[]; geometries: Doc["geometries"]; materials: Doc["materials"]; note: string }> {
   const name = file.name.toLowerCase();
   if (name.endsWith(".json")) {
@@ -506,16 +526,26 @@ export async function importFile(
   const url = await fileToUrl(file);
   try {
     if (name.endsWith(".glb") || name.endsWith(".gltf")) {
-      const gltf = await new GLTFLoader().loadAsync(url);
+      const manager=new THREE.LoadingManager()
+      const refs=new Map(files.map(f=>[f.name.toLowerCase(),URL.createObjectURL(f)]))
+      manager.setURLModifier(uri=>{
+        if(/^(data:|blob:)/.test(uri))return uri
+        const key=decodeURIComponent(uri.split("/").pop()!).toLowerCase()
+        const local=refs.get(key)
+        if(!local)throw Error("Include the companion file "+key)
+        return local
+      })
+      let gltf
+      try{gltf=await new GLTFLoader(manager).parseAsync(await file.arrayBuffer(),"")}
+      finally{refs.forEach(uri=>URL.revokeObjectURL(uri))}
       const built = objectsFromGroup(gltf.scene, fps, gltf.animations);
       return {
         ...built,
         note: "Imported glTF. Object hierarchy and transform clips imported. Four-weight skins supported. One UV channel. One material per mesh.",
       };
     }
-    if (name.endsWith(".obj")) {
-      const group = await new OBJLoader().loadAsync(url);
-      return { ...objectsFromGroup(group), note: "Imported OBJ geometry." };
+    if (/\.(obj|svg|dae|3mf|usd[acz]?)$/.test(name)){
+      return await (await import("./formats")).readSceneFile(file,fps,files)
     }
     if (name.endsWith(".stl")) {
       const geo = await new STLLoader().loadAsync(url);
@@ -532,7 +562,7 @@ export async function importFile(
         note: "Imported FBX geometry. Complex materials, skinning, and some animations may be incomplete — FBX support in the browser is limited.",
       };
     }
-    throw new Error("Unsupported file type. Use glTF, GLB, OBJ, STL, PLY, FBX, or a Lumen project JSON.");
+    throw new Error("Unsupported file type. Use glTF, GLB, OBJ, STL, PLY, FBX, SVG, DAE, 3MF, USD, or a Lumen project JSON.");
   } catch (err) {
     if (err instanceof Error && /unsupported file type/i.test(err.message)) throw err;
     const message = err instanceof Error ? err.message : "Import failed";

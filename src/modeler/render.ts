@@ -1,3 +1,4 @@
+import { orbitShot } from "./precision";
 import * as T from "three";
 import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
 import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
@@ -43,11 +44,16 @@ async function environment(url: string) {
     const response = await fetch(url);
     const data = await response.arrayBuffer();
     const header = new TextDecoder().decode(data.slice(0, 4096));
+    const exr = new DataView(data).getUint32(0, true) === 20000630;
     const dims = header.match(/-Y\s+(\d+)\s+\+X\s+(\d+)/);
-    if (!dims || Number(dims[1]) * Number(dims[2]) > 16777216) throw Error("Use a Radiance HDR up to 16 megapixels.");
-    const parsed = new HDRLoader().parse(data);
+    if (!exr && (!dims || Number(dims[1]) * Number(dims[2]) > 16777216))
+      throw Error("Use a Radiance HDR up to 16 megapixels.");
+    const parsed = exr
+      ? new (await import("three/examples/jsm/loaders/EXRLoader.js")).EXRLoader().parse(data)
+      : new HDRLoader().parse(data);
+    if ((parsed.width ?? 0) * (parsed.height ?? 0) > 16777216) throw Error("Use an environment up to 16 megapixels.");
     const map = new T.DataTexture(parsed.data, parsed.width, parsed.height, T.RGBAFormat, T.HalfFloatType);
-    map.flipY = true;
+    map.flipY = !exr;
     map.needsUpdate = true;
     map.minFilter = map.magFilter = T.LinearFilter;
     map.mapping = T.EquirectangularReflectionMapping;
@@ -169,6 +175,7 @@ export async function renderJob(
         new T.Matrix4()
           .fromArray(objectMatrixElements(shot, world))
           .decompose(cam.position, cam.quaternion, new T.Vector3());
+        if (c.turntable) orbitShot(cam, doc.cursor, (time - start) / frames.length);
         cam.updateMatrixWorld();
         const batches = new Map<T.BufferGeometry, Map<T.Material, T.Matrix4[]>>();
         for (const original of visible) {

@@ -1,5 +1,7 @@
+import { auditSurface } from "./audit";
+import { flipFaces } from "./mesh";
 import { useEffect, useState } from "react";
-import { embeddedImage,textureFields,idbGet, idbSet, parseProject, serializeDoc } from "./io";
+import { embeddedImage, textureFields, idbGet, idbSet, parseProject, serializeDoc } from "./io";
 import { useLumen } from "./store";
 import { validateMesh } from "./mesh";
 import type { Doc } from "./types";
@@ -107,6 +109,7 @@ export function History({ close, capture }: { close: () => void; capture: () => 
 
 export function inspect(doc: Doc) {
   const issues: string[] = [];
+  const findings: { id: string; name: string; faces: number[]; kind: string }[] = [];
   let vertices = 0,
     triangles = 0;
   for (const o of doc.objects) {
@@ -122,6 +125,10 @@ export function inspect(doc: Doc) {
       continue;
     }
     vertices += mesh.pos.length / 3;
+    const { open, coincident, degenerate, inward } = auditSurface(mesh);
+    if (open) issues.push(o.name + " — " + open + " open edges (expected on sheets)");
+    for (const [kind, faces] of Object.entries({ coincident, degenerate, inward }))
+      if (faces.length) findings.push({ id: o.id, name: o.name, faces, kind });
     const faces = new Set<string>();
     const edges = new Map<string, number>();
     let duplicates = 0,
@@ -152,20 +159,21 @@ export function inspect(doc: Doc) {
     if (o.materialId && !doc.materials.some((m) => m.id === o.materialId)) issues.push(o.name + " — missing material");
     if (mesh.pos.length > 900000) issues.push(o.name + " — approaching the 400,000 vertex limit");
   }
-  return { vertices, triangles, issues };
+  if (triangles > 500000) issues.push("High triangle count. Use Assets → Optimize for reduced copies.");
+  return { vertices, triangles, issues, findings };
 }
 
 export function Inspector({ close }: { close: () => void }) {
-  const [report] = useState(() => inspect(useLumen.getState().doc));
-  const [missing, setMissing] = useState<{id:string;name:string;field:typeof textureFields[number]}[]>([]);
-  const [error,failRead]=useState("");
+  const [report, refresh] = useState(() => inspect(useLumen.getState().doc));
+  const [missing, setMissing] = useState<{ id: string; name: string; field: (typeof textureFields)[number] }[]>([]);
+  const [error, failRead] = useState("");
   useEffect(() => {
     const images: HTMLImageElement[] = [];
     for (const m of useLumen.getState().doc.materials) {
       for (const field of textureFields) {
         const src = m[field];
         if (!src) continue;
-        const fail = () => setMissing((old) => [...old, {name:m.name,id:m.id,field}]);
+        const fail = () => setMissing((old) => [...old, { name: m.name, id: m.id, field }]);
         if (!/^(data:image\/|blob:)/.test(src)) {
           fail();
           continue;
@@ -190,23 +198,74 @@ export function Inspector({ close }: { close: () => void }) {
       <p className="lm-muted">
         Checks connectivity, winding, duplicate faces, material references and local image availability.
       </p>
+      {report.findings.map((row) => (
+        <div className="lm-row" key={row.id + row.kind}>
+          <span>
+            {row.name} · {row.faces.length} {row.kind} faces
+          </span>
+          <button
+            className="lm-chip"
+            onClick={() => {
+              const s = useLumen.getState();
+              s.selectOnly(row.id);
+              s.patchUi({
+                mode: "edit",
+                elem: "face",
+                previewMods: false,
+                tool: "select",
+                rightTab: "props",
+                isolated: null,
+              });
+              s.setElementSelection({ faces: row.faces });
+              close();
+            }}
+          >
+            Select faces
+          </button>
+          {row.kind === "inward" && (
+            <button
+              className="lm-chip"
+              onClick={() => {
+                const s = useLumen.getState();
+                s.selectOnly(row.id);
+                s.editMesh((m) => flipFaces(m, row.faces), "Corrected winding on closed shells.");
+                refresh(inspect(useLumen.getState().doc));
+              }}
+            >
+              Orient outward
+            </button>
+          )}
+        </div>
+      ))}
       {report.issues.map((line, i) => (
         <p key={i}>{line}</p>
       ))}
-      {missing.map(({id,name,field})=><label className="lm-row" key={id+field}>
-        {name} · {field} <span className="lm-chip">Relink</span>
-        <input hidden type="file" accept="image/*" onChange={async e=>{
-          const file=e.target.files?.[0];if(!file)return;
-          try{
-            const src=await embeddedImage(file);
-            useLumen.getState().updateMaterial(id,{[field]:src});
-            setMissing(rows=>rows.filter(x=>x.id!==id||x.field!==field));
-            failRead("");
-          }catch{failRead("Image unavailable. Choose another file.")}
-        }}/>
-      </label>)}
-      {error&&<p role="alert">{error}</p>}
-      {!report.issues.length && !missing.length && <p>No issues detected by these checks.</p>}
+      {missing.map(({ id, name, field }) => (
+        <label className="lm-row" key={id + field}>
+          {name} · {field} <span className="lm-chip">Relink</span>
+          <input
+            hidden
+            type="file"
+            accept="image/*"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              try {
+                const src = await embeddedImage(file);
+                useLumen.getState().updateMaterial(id, { [field]: src });
+                setMissing((rows) => rows.filter((x) => x.id !== id || x.field !== field));
+                failRead("");
+              } catch {
+                failRead("Image unavailable. Choose another file.");
+              }
+            }}
+          />
+        </label>
+      ))}
+      {error && <p role="alert">{error}</p>}
+      {!report.issues.length && !report.findings.length && !missing.length && (
+        <p>No issues detected by these checks.</p>
+      )}
       <button className="lm-chip" onClick={close}>
         Close
       </button>

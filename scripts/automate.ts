@@ -16,7 +16,10 @@ await mkdir(destination, { recursive: true });
 for (const input of inputs) {
   try {
     const source = parseProject(await readFile(input, "utf8"));
-    const objects = source.objects.map(({ id, name, position, kind, geometryId }) => ({
+    const objects = source.objects.map(({ id, name, position, kind, geometryId, rotation, scale }) => ({
+      rotation,
+      scale,
+      faces: geometryId ? source.geometries[geometryId].mesh.faces : undefined,
       id,
       name,
       position,

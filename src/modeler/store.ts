@@ -57,11 +57,13 @@ import {
   MODIFIER_LABEL,
 } from "./types";
 
-export type RightTab = "studio" | "scene" | "props" | "material" | "modify" | "assets" | "learn" | "nodes" | "uv";
+export type RightTab = "tools" | "studio" | "scene" | "props" | "material" | "modify" | "assets" | "learn" | "nodes" | "uv";
 
 type Menu = { x: number; y: number; kind: "view" | "outliner" };
 
 export type LumenState = {
+  trial?: LumenState;
+  blueprintUnit?:number;
   doc: Doc;
   past: Doc[];
   future: Doc[];
@@ -113,6 +115,7 @@ export type LumenState = {
   sideOpen: boolean;
   timelineOpen: boolean;
   workspace: Workspace;
+  soloRecipe?: boolean;
   ortho: boolean;
   selectMode: SelectMode;
   showOnboarding: boolean;
@@ -610,6 +613,7 @@ export const useLumen = create<LumenState>((set, get) => {
           if (!src) continue;
           const copy = structuredClone(src);
           copy.id = uid("obj");
+          copy.modifiers = copy.modifiers.map(m => ({ ...m, id: uid("mod") }));
           copy.name = uniqueName(doc.objects, src.name);
           copy.position = [src.position[0] + 0.4, src.position[1], src.position[2] + 0.4];
           if (src.geometryId && !linked) {
@@ -1016,4 +1020,17 @@ function worldDirToLocal(d: Vec3, obj: SceneObject): Vec3 {
     inv[1] * d[0] + inv[5] * d[1] + inv[9] * d[2],
     inv[2] * d[0] + inv[6] * d[1] + inv[10] * d[2],
   ];
+}
+
+// Preview on a detached document so even transient gizmo and sculpt writes stay local.
+export function startTrial(){
+ const s=useLumen.getState()
+ if(s.trial)return
+ useLumen.setState({trial:s,doc:structuredClone(s.doc),past:[],future:[],revision:s.revision+1,playing:false,preview:false,mode:"object",tool:"select",workspace:"playground",rightTab:"tools",timelineOpen:true,sideOpen:true,shading:"material",modal:null,isolated:null})
+}
+export function finishTrial(keep:boolean){
+ const s=useLumen.getState(),base=s.trial
+ if(!base)return
+ const saved=keep?{doc:s.doc,past:[...base.past,base.doc].slice(-32),future:[],activeId:s.activeId,selectedIds:s.selectedIds,selVerts:[],selEdges:[],selFaces:[],isolated:null,mode:"object" as const}:{}
+ useLumen.setState({...base,...saved,trial:undefined,revision:s.revision+1,playing:false,preview:false,modal:null,status:keep?"Kept playground changes. Undo restores the original scene.":"Restored original scene."},true)
 }

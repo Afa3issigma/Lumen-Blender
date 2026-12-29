@@ -1,3 +1,4 @@
+import {dimensionOverlay} from "./guides";
 import {motionView} from "./motionView";
 import {assignWeight} from "./skin";
 import {refine} from "./detail";
@@ -134,6 +135,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   const content = new THREE.Group();
   scene.add(content);
   const guides=motionView(scene);
+  const dimensions=dimensionOverlay(canvas,scene);
   const overlay = new THREE.Group();
   scene.add(overlay);
 
@@ -420,6 +422,8 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       for(const [key,tex] of textures)if(!used.has(key.slice(2))){tex.dispose();textures.delete(key)}
     }
     const hierarchy = new Map(state.doc.objects.map(o=>[o.id,o]));
+    const solo = state.workspace === "generator" && state.soloRecipe !== false &&
+      hierarchy.get(state.activeId ?? "")?.modifiers.some(m => m.enabled && m.recipe);
     const seenIds = new Set<string>();
     for (const obj of state.doc.objects) {
       seenIds.add(obj.id);
@@ -436,7 +440,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
         entries.set(obj.id, entry);
       }
       entry.group.visible = obj.visible && !ancestors(obj,hierarchy).some(p=>!p.visible);
-      const inView = !state.isolated || state.isolated.includes(obj.id);
+      const inView = solo ? obj.id === state.activeId : !state.isolated || state.isolated.includes(obj.id);
       const pose = (state.playing||state.preview) ? sampleObject(obj, state.frame, state.doc.settings.interp) : null;
       if (!gizmoDrag || obj.id !== state.activeId) {
         const p = pose?.position ?? obj.position;
@@ -503,7 +507,11 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const entry = entries.get(obj.id)!;
       const parent = (obj.parentId && entries.get(obj.parentId)?.group) || content;
       if (entry.group.parent !== parent) parent.add(entry.group);
-      if (entry.helper && obj.kind === "empty") entry.helper.visible = !state.isolated || state.isolated.includes(obj.id);
+      if (entry.helper) {
+        if (obj.kind === "light") {
+          for (const child of entry.helper.children) if (!(child instanceof THREE.Light)) child.visible = !solo;
+        } else entry.helper.visible = !solo && (obj.kind !== "empty" || !state.isolated || state.isolated.includes(obj.id));
+      }
     }
     content.updateMatrixWorld(true);
     guides.sync(state,entries.get(state.activeId??"")?.mesh);
@@ -1065,7 +1073,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     }
     const ids: string[] = [];
     for (const [id, entry] of entries) {
-      if (!entry.group.visible || (state.isolated && !state.isolated.includes(id))) continue;
+      if (!entry.group.visible || (!entry.mesh.visible && !entry.helper?.visible) || (state.isolated && !state.isolated.includes(id))) continue;
       const s = screenOf(entry.group.getWorldPosition(new THREE.Vector3()));
       if (!s.behind && inRegion(s.x, s.y, r)) ids.push(id);
     }
@@ -1572,6 +1580,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     }
     renderer.info.reset();
     const view=rig?shotCamera:camera;
+    dimensions.update(state.workspace==="blueprint"?entries.get(state.activeId??"")?.mesh:undefined,view,state.blueprintUnit??1);
     if (state.shading === "rendered"){
       renderPass.camera=view;
       (bokeh as unknown as {camera:THREE.Camera}).camera=view;
@@ -1730,6 +1739,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       ro.disconnect();
       renderer.setAnimationLoop(null);
       guides.clear();
+      dimensions.dispose();
       renderer.dispose();
       marquee.remove();
       lassoSvg.remove();

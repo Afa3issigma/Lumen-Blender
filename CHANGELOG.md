@@ -1,5 +1,22 @@
 # Lumen release history
 
+## 2.0.0 Signature
+
+### Workspaces
+
+- ✅ **Blueprint** shows world bounds in orthographic views. Enter dimensions along the object's axes, resize proportionally, align edges or centres to another mesh or the cursor, and load a reference plane.
+- ✅ **Generator** adds terrain, skylines, fluted vessels and spiral stairs at the cursor. Recipes stay editable in saved projects. Preview alone hides other objects in this workspace until conversion. Choose **Convert to mesh** before editing individual vertices. The vessel is an open surface. Inspect thickness and boundaries before printing.
+- ✅ **Playground** lets you try changes on a scene copy. Discard restores the original. Keep changes creates one undo step. Autosave protects the original during a trial. Downloads and library saves are independent.
+- ✅ **Inspector** detects duplicate and degenerate faces, open edges and inward shells. Review flagged faces before repairing closed shells, especially for intentional cavities.
+- ✅ **Learn** guides you through extruding and beveling a block and animating a lift. Practice objects stay editable in your scene.
+- ✅ **Automate** imports and exports JavaScript macros. Scripts can generate meshes, assign colors and key transforms. See [Automate](AUTOMATE.md).
+
+### Rendering and files
+
+- ✅ **Studio** adds EXR lighting, JPEG and WebP stills, and turntable sequences. Place the cursor at the pivot, choose a camera and export frames for one orbit around the vertical axis.
+- ✅ Import filled SVG paths, COLLADA, 3MF and USD assets. Select related files together for OBJ with MTL and local textures or glTF with external buffers. SVG artwork fits a four-unit span.
+- ✅ Export 3MF geometry in millimetres or a static USDZ scene. Keep the original .lumen project for editable modifiers, animation and material settings. Format support varies by loader and asset.
+
 ## 1.6.0 Studio
 
 ### Rendering

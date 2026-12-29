@@ -16,6 +16,7 @@ export function Studio() {
   const { frameStart, frameEnd, fps } = s.doc.settings;
   const [start, first] = useState(frameStart),
     [end, last] = useState(frameEnd);
+  const [format, choose] = useState("png");
   const [message, report] = useState(""),
     [preview, show] = useState(""),
     [busy, working] = useState(false);
@@ -39,7 +40,7 @@ export function Studio() {
     report("Loading renderer…");
     try {
       const { renderJob } = await import("./render");
-      const { blob, warning } = await renderJob(
+      let { blob, warning } = await renderJob(
         s.doc,
         config,
         sequence ? start : s.frame,
@@ -48,15 +49,38 @@ export function Studio() {
         report,
       );
       controller.signal.throwIfAborted();
+      if (!sequence && format !== "png") {
+        const source = await createImageBitmap(blob);
+        const canvas = document.createElement("canvas");
+        canvas.width = source.width;
+        canvas.height = source.height;
+        const ctx = canvas.getContext("2d")!;
+        if (format === "jpeg") {
+          ctx.fillStyle = config.background;
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        ctx.drawImage(source, 0, 0);
+        source.close();
+        blob = await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob((x) => (x ? resolve(x) : reject(Error("Image encoding failed."))), "image/" + format, 0.95),
+        );
+      }
       const url = URL.createObjectURL(blob),
-        png = blob.type === "image/png";
+        png = blob.type.startsWith("image/"),
+        suffix = blob.type.split("/")[1];
       if (png) show(url);
       else setTimeout(() => URL.revokeObjectURL(url), 60000);
       const a = document.createElement("a");
       a.href = url;
-      a.download = png ? "lumen-" + (sequence ? start : s.frame) + ".png" : "lumen-" + fps + "fps.zip";
+      a.download = png ? "lumen-" + (sequence ? start : s.frame) + "." + suffix : "lumen-" + fps + "fps.zip";
       a.click();
-      report((png ? "PNG ready" : "PNG sequence ready") + " · " + (blob.size / 1024).toFixed(1) + " KB " + warning);
+      report(
+        (png ? suffix.toUpperCase() + " ready" : "PNG sequence ready") +
+          " · " +
+          (blob.size / 1024).toFixed(1) +
+          " KB " +
+          warning,
+      );
     } catch (err) {
       report(controller.signal.aborted ? "Render cancelled." : String(err));
     } finally {
@@ -91,8 +115,19 @@ export function Studio() {
           Camera render · {config.width} × {config.height}
         </b>
         <div>
+          <select
+            aria-label="Still format"
+            disabled={busy}
+            value={format}
+            className="lm-field"
+            onChange={(e) => choose(e.target.value)}
+          >
+            <option value="png">PNG</option>
+            <option value="jpeg">JPEG · opaque</option>
+            <option value="webp">WebP</option>
+          </select>
           <button className="lm-chip on" disabled={busy} onClick={() => render(false)}>
-            Render PNG
+            Render {format.toUpperCase()}
           </button>
           <button className="lm-chip" disabled={busy || config.path} onClick={() => render(true)}>
             Export frames
@@ -105,7 +140,7 @@ export function Studio() {
         </div>
         <p role="status">{message}</p>
         {preview && (
-          <a href={preview} download="lumen.png">
+          <a href={preview} download="lumen">
             <img className="still" src={preview} alt="Last camera render" />
           </a>
         )}
@@ -127,6 +162,13 @@ export function Studio() {
                 </option>
               ))}
           </select>
+          {toggle("turntable", "Turntable around cursor")}
+          {config.turntable && (
+            <p>
+              Export frames for one orbit about world Y. Place the 3D cursor at the product center. The camera looks at
+              the cursor.
+            </p>
+          )}
           {toggle("orthographic", "Orthographic lens")}
           {config.orthographic && number("span", "Vertical span", 0.01, 1000, 0.5)}
           {[
@@ -166,17 +208,22 @@ export function Studio() {
         <div className="lm-block">
           <b>Environment</b>
           <label className="lm-chip">
-            {config.environment ? "Replace HDR" : "Load HDR sky"}
+            {config.environment ? "Replace HDR" : "Load HDR or EXR"}
             <input
               hidden
               type="file"
-              accept=".hdr"
+              accept=".hdr,.exr"
               onChange={async (e) => {
                 const f = e.target.files?.[0];
                 if (!f) return;
                 try {
-                  if (f.size > 24 * 1024 * 1024 || !(await f.slice(0, 12).text()).match(/^#\?(RADIANCE|RGBE)/))
-                    throw Error("Choose a Radiance HDR up to 24 MB.");
+                  const exr =
+                    f.size >= 4 && new DataView(await f.slice(0, 4).arrayBuffer()).getUint32(0, true) === 20000630;
+                  if (
+                    f.size > 24 * 1024 * 1024 ||
+                    (!exr && !(await f.slice(0, 12).text()).match(/^#\?(RADIANCE|RGBE)/))
+                  )
+                    throw Error("Choose an EXR or Radiance HDR up to 24 MB.");
                   set({ environment: await fileURL(f), sky: true });
                 } catch (err) {
                   report(String(err));

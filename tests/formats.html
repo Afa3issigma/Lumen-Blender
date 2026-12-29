@@ -1,0 +1,70 @@
+<!doctype html>
+<body>
+  Checking imports…
+  <script type="module">
+    import { defaultDoc } from "../src/modeler/store";
+    import { bounds } from "../src/modeler/precision";
+    import { importFile, export3MF, exportUSDZ } from "../src/modeler/io";
+    function check(value, label) {
+      if (!value) throw Error(label);
+    }
+    let url;
+    HTMLAnchorElement.prototype.click = function () {
+      url = this.href;
+    };
+    const doc = defaultDoc();
+    const mesh = doc.objects.find((o) => o.geometryId);
+    mesh.position = [2, 3, 4];
+    const results = [];
+    try {
+      for (const [ext, save] of [
+        ["3mf", export3MF],
+        ["usdz", exportUSDZ],
+      ]) {
+        await save(doc);
+        const blob = await (await fetch(url)).blob();
+        const imported = await importFile(new File([blob], "cube." + ext));
+        const o = imported.objects.find((x) => x.geometryId);
+        const { box } = bounds({ ...doc, ...imported }, o);
+        check(
+          Math.abs(box.min.x - 1) < 0.001 && Math.abs(box.min.y - 2) < 0.001 && Math.abs(box.min.z - 3) < 0.001,
+          ext + " world bounds " + box.min.toArray(),
+        );
+        results.push(ext);
+      }
+      const svg = await importFile(
+        new File(
+          ['<svg xmlns="http://www.w3.org/2000/svg"><path fill="#ff0000" d="M0 0 H 50 V 80 H 0 Z"/></svg>'],
+          "shape.svg",
+        ),
+      );
+      check(svg.materials[0].color === "#ff0000", "SVG color");
+      results.push("SVG");
+      const obj = new File(
+        ["mtllib cube.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nusemtl Red\nf 1 2 3\nusemtl Green\nf 2 3 4\n"],
+        "cube.obj",
+      );
+      const mtl = new File(["newmtl Red\nKd 1 0 0\nnewmtl Green\nKd 0 1 0\n"], "cube.mtl");
+      const model = await importFile(obj, 24, [obj, mtl]);
+      check(model.materials.length === 2 && model.materials[1].color === "#00ff00", "material groups");
+      results.push("OBJ/MTL");
+      const dae = await importFile(
+        new File(
+          [
+            `<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1"><asset><unit meter="1"/><up_axis>Y_UP</up_axis></asset><library_geometries><geometry id="g"><mesh><source id="p"><float_array id="a" count="9">0 0 0 1 0 0 0 1 0</float_array><technique_common><accessor source="#a" count="3" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source><vertices id="v"><input semantic="POSITION" source="#p"/></vertices><triangles count="1"><input semantic="VERTEX" source="#v" offset="0"/><p>0 1 2</p></triangles></mesh></geometry></library_geometries><library_visual_scenes><visual_scene id="s"><node id="n"><instance_geometry url="#g"/></node></visual_scene></library_visual_scenes><scene><instance_visual_scene url="#s"/></scene></COLLADA>`,
+          ],
+          "mesh.dae",
+        ),
+      );
+      check(
+        dae.objects.some((o) => o.geometryId),
+        "DAE mesh",
+      );
+      results.push("DAE");
+      document.body.textContent = "Passed " + results.join(", ");
+    } catch (e) {
+      document.body.textContent = results.join(", ") + " · " + e;
+      throw e;
+    }
+  </script>
+</body>

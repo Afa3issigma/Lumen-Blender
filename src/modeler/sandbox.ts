@@ -9,7 +9,7 @@ export async function execute(data: { objects: unknown[]; code: string }) {
         "use strict";
         const queue = [];
         const lumen = {objects: ${JSON.stringify(data.objects)}};
-        for (const op of ["primitive","mesh","move","rotate","scale","rename","vertices","log"]) {
+        for (const op of ["generate","color","keyframe","primitive","mesh","move","rotate","scale","rename","vertices","log"]) {
           lumen[op] = (...args) => queue.push([op,...args]);
         }
         const console = {log:lumen.log};

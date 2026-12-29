@@ -1,3 +1,5 @@
+import {Signature,Lessons,TrialBar,RecipeControls} from "./Signature";
+import {startTrial} from "./store";
 import * as THREE from "three";
 import {Library} from "./Library";
 import {Bindings,Theme,shortcut,applyTheme} from "./Preferences";
@@ -9,7 +11,7 @@ import {Surface,ShaderEditor,ReferencePlane} from "./Surface";
 import {Modeling,GeometryEditor} from "./Modeling";
 import {WeightEditor} from "./WeightEditor";
 import {History, Inspector} from "./ProjectTools";
-import {packProject,serializeDoc} from "./io";
+import {export3MF,exportUSDZ,packProject,serializeDoc} from "./io";
 import { version } from "../../package.json";
 import { lazy, Suspense, Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -95,10 +97,13 @@ const WORKSPACES: { id: Workspace; label: string }[] = [
   { id: "shading", label: "Shading" },
   { id: "animation", label: "Animation" },
   { id: "rendering", label: "Rendering" },
+  { id: "blueprint", label: "Blueprint" },
+  { id: "generator", label: "Generator" },
+  { id: "playground", label: "Playground" },
 ];
 
 const TAB_LABEL: Record<RightTab, string> = {
-  studio:"Studio",
+  tools:"Tools",studio:"Studio",
   scene: "Outliner",
   props: "Object",
   material: "Material",
@@ -109,7 +114,7 @@ const TAB_LABEL: Record<RightTab, string> = {
   learn: "Learn",
 };
 
-const TABS: RightTab[] = ["scene", "props", "material", "modify", "nodes", "uv", "assets", "studio", "learn"];
+const TABS: RightTab[] = ["scene", "props", "material", "modify", "nodes", "uv", "assets", "studio", "learn", "tools"];
 const VIEWS: ViewAxis[] = ["front", "back", "left", "right", "top", "bottom"];
 const BRUSHES: Brush[] = ["draw", "smooth", "grab", "inflate", "flatten", "crease", "pinch", "clay"];
 const ELEMS: Elem[] = ["vert", "edge", "face"];
@@ -127,6 +132,9 @@ type BarMenu = "file" | "edit" | "add" | "view" | "select";
 function applyWorkspace(id: Workspace) {
   useLumen.getState().patchUi({preview:false,playing:false});
   const st = useLumen.getState();
+  if(id==="playground"&&!st.trial){startTrial();return}
+  st.patchUi({sideOpen:true,tool:"select",paint:false,weightBrush:undefined,...(st.workspace==="blueprint"&&id!=="blueprint"?{ortho:false}:{} )})
+  if(id==="blueprint"||id==="generator"||id==="playground")st.patchUi({workspace:id,mode:"object",rightTab:"tools",timelineOpen:id==="playground",ortho:id==="blueprint",shading:id==="playground"?"material":"solid"})
   if (id === "layout") st.patchUi({ workspace: id, mode: "object", rightTab: "scene", timelineOpen: false });
   if (id === "modeling") st.patchUi({ workspace: id, mode: "edit", tool: "select", elem: "face", rightTab: "props" });
   if (id === "sculpting") st.patchUi({ workspace: id, mode: "sculpt", tool: "select", rightTab: "props" });
@@ -161,6 +169,7 @@ export function ModelerApp() {
   );
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<ViewportApi | null>(null);
+  const filesRef=useRef<HTMLInputElement>(null);
   const statsRef = useRef<HTMLSpanElement>(null);
   const [query, setQuery] = useState("");
   const [recoverDoc, setRecoverDoc] = useState<string | null>(null);
@@ -205,7 +214,7 @@ export function ModelerApp() {
     const timer = window.setInterval(() => {
       const current = useLumen.getState();
       if (pending || current.modal === "recover") return;
-      idbSet("autosave", serializeDoc(current.doc)).catch(() => current.setError("Autosave failed. Download your project."));
+      idbSet("autosave", serializeDoc(current.trial?.doc??current.doc)).catch(() => current.setError("Autosave failed. Download your project."));
     }, 12_000);
     return () => {
       stop = true;
@@ -299,7 +308,9 @@ export function ModelerApp() {
             Lumen
             <small className="lm-version">v{version}</small>
           </div>
+          <input hidden multiple type="file" ref={filesRef} aria-label="Import model and companions" onChange={e=>{void importFiles(Array.from(e.currentTarget.files??[]));e.currentTarget.value=""}}/>
           <BarMenuButton id="file" label="File" open={menuOpen} onToggle={toggleMenu}>
+            <MenuItem label="Open or import…" onClick={()=>{closeMenu();filesRef.current?.click()}}/>
             <MenuItem label="New scene" onClick={() => { closeMenu(); if (window.confirm("Start a new scene? The last autosave is still available if this session closes uncleanly.")) s.newScene(); }} />
             <MenuItem label="Save project" onClick={() => { closeMenu(); saveProject(s.doc); }} />
             <MenuItem label="Export…" onClick={() => { closeMenu(); s.patchUi({ modal: "export" }); }} />
@@ -366,6 +377,9 @@ export function ModelerApp() {
               {w.label}
             </button>
           ))}
+          <button onClick={()=>s.patchUi({modal:"inspect"})}>Inspector</button>
+          <button onClick={()=>s.patchUi({modal:"automate"})}>Automate</button>
+          <button onClick={()=>s.patchUi({rightTab:"learn",sideOpen:true})}>Learn</button>
         </div>
       </header>
       <div className="lm-body">
@@ -420,6 +434,7 @@ export function ModelerApp() {
           </div>
           <div className="lm-view">
             <canvas ref={canvasRef} className="lm-canvas" />
+            {s.trial&&<TrialBar/>}
             <div className="lm-hint">
               <b>{s.mode} · {s.mode === "sculpt" ? s.brush : s.tool}.</b> {hint(s)}
             </div>
@@ -447,6 +462,7 @@ export function ModelerApp() {
             ))}
           </div>
           <div className="lm-side-body">
+            {s.rightTab==="tools"&&<Signature view={axis=>viewRef.current?.setView(axis)}/>}
             {s.rightTab === "scene" && <Outliner />}
             {s.rightTab === "props" && <Properties view={viewRef} />}
             {s.rightTab === "material" && material && <MaterialPanel materialId={material.id} />}
@@ -882,7 +898,7 @@ function ModifierPanel() {
             <button type="button" className="lm-danger" onClick={() => s.removeModifier(m.id)}><Trash2 size={14} /></button>
           </div>
           <p className="lm-muted">{modifierSummary(m, s.doc.objects)}</p>
-          {m.type==="geometry" && <GeometryEditor mod={m}/>}
+          {m.type==="geometry" && (m.recipe?<RecipeControls mod={m}/>:<GeometryEditor mod={m}/>)}
           {m.type==="bevel" && <>
             <label className="lm-row">Segments {m.segments??1}<input type="range" min="1" max="8" value={m.segments??1} onChange={e=>s.updateModifier(m.id,{segments:+e.target.value})}/></label>
             <label className="lm-row">Profile<input type="range" min="0" max="1" step=".01" value={m.profile??.5} onChange={e=>s.updateModifier(m.id,{profile:+e.target.value})}/></label>
@@ -965,7 +981,7 @@ function AssetPanel() {
   return (
     <Fold title="Assets">
       <Library/>
-      <p className="lm-muted">Primitives and materials live in this project. Drop a glTF, OBJ, STL, PLY, or FBX file on the window.</p>
+      <p className="lm-muted">Primitives and materials live in this project. Drop a GLB, glTF, OBJ, STL, PLY, FBX, SVG, DAE, 3MF or USD file on the window.</p>
       <div className="lm-presets">
         {(Object.keys(PRIMITIVE_BLURB) as PrimitiveSpec["type"][]).map((t) => (
           <button key={t} type="button" className="lm-row" onClick={() => s.addPrimitive(t)}>{t}</button>
@@ -987,6 +1003,7 @@ function LearnPanel() {
   const s = useLumen();
   return (
     <Fold title="How to start">
+      <Lessons/>
       <p>1. Orbit with an empty-space drag or the middle mouse button.</p>
       <p>2. Add a shape. A cube is the easiest thing to extrude.</p>
       <p>3. Switch to Edit, choose faces, and drag Extrude.</p>
@@ -1059,6 +1076,7 @@ function ExportDialog({ view, onClose }: { view: RefObject<ViewportApi | null>; 
         <p>{count} visible {count === 1 ? "mesh" : "meshes"} for 3D export</p>
         <p className="lm-muted">Mesh exports omit lights and cameras. GLB and glTF support four joint influences per vertex, preserve parenting and include basic materials, base and normal maps and object keys. Eased tracks are sampled at project fps. Shape sliders export at their current edit values. Vertex caches and audio are omitted. Procedural base color is baked.</p>
         <p className="lm-muted">OBJ, STL and PLY bake static poses, flatten parenting and omit textures and animation. STL also drops UVs. OBJ has no companion MTL.</p>
+        <p className="lm-muted">USDZ exports a static model with compatible materials. 3MF exports static geometry in millimetres. Inspect closed shells before printing.</p>
         {failure && <p role="alert">{failure}</p>}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           <button type="button" className="lm-chip" onClick={() => saveProject(s.doc)}><Download size={14} /> Lumen project</button>
@@ -1067,6 +1085,8 @@ function ExportDialog({ view, onClose }: { view: RefObject<ViewportApi | null>; 
           <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportGLTF(s.doc, false, ids))}>glTF</button>
           <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportOBJ(s.doc, ids))}>OBJ</button>
           <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportSTL(s.doc, ids))}>STL</button>
+          <button className="lm-chip" disabled={!count} onClick={()=>run(()=>exportUSDZ(s.doc,ids))}>USDZ</button>
+          <button className="lm-chip" disabled={!count} onClick={()=>run(()=>export3MF(s.doc,ids))}>3MF</button>
           <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportPLY(s.doc, ids))}>PLY</button>
         </div>
         <div className="lm-row">
@@ -1156,10 +1176,8 @@ function buildCommands(view: RefObject<ViewportApi | null>) {
   ];
 }
 
-function installDrop() {
-  const onDrop = async (e: DragEvent) => {
-    e.preventDefault();
-    const file = e.dataTransfer?.files?.[0];
+async function importFiles(files:File[]){
+    const file=files.find(f=>/\.(lumen|glb|gltf|obj|dae|3mf|usdz?|usda|usdc|stl|ply|fbx)$/i.test(f.name))??files[0];
     if (!file) return;
     const st = useLumen.getState();
     if (/\.(json|lumen)$/i.test(file.name)) {
@@ -1171,7 +1189,7 @@ function installDrop() {
       return;
     }
     try {
-      const imported = await importFile(file, st.doc.settings.fps);
+      const imported = await importFile(file, st.doc.settings.fps,files);
       const current = useLumen.getState();
       if (current.doc !== st.doc) throw Error("The scene changed while importing. Please retry.");
       current.beginChange();
@@ -1185,13 +1203,16 @@ function installDrop() {
       useLumen.setState({
         revision: current.revision + 1,
         status: imported.note,
-        activeId: imported.objects[0]?.id ?? st.activeId,
+        activeId: imported.objects.find(o=>o.geometryId)?.id ?? st.activeId,
+        mode:"object",isolated:null,selFaces:[],selVerts:[],selEdges:[],playing:false,preview:false,
         selectedIds: imported.objects.map((o) => o.id),
       });
     } catch (err) {
       st.setError(err instanceof Error ? err.message : "Import failed");
     }
-  };
+}
+function installDrop(){
+  const onDrop=(e:DragEvent)=>{e.preventDefault();void importFiles(Array.from(e.dataTransfer?.files??[]))}
   const onDrag = (e: DragEvent) => e.preventDefault();
   window.addEventListener("dragover", onDrag);
   window.addEventListener("drop", onDrop);
