@@ -1,0 +1,1477 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { BokehPass } from "three/examples/jsm/postprocessing/BokehPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
+import { sampleObject } from "./anim";
+import { evaluateMesh, posedBones } from "./evaluate";
+import { bakeMaterial } from "./materials";
+import {
+  buildRenderArrays,
+  cloneMesh,
+  extrudeFaces,
+  faceCentroid,
+  insetFaces,
+  proportionalWeights,
+  symmetryPartners,
+  topologyInfo,
+  type PolyMesh,
+  type Vec3,
+} from "./mesh";
+import { useLumen, type LumenState } from "./store";
+import type { MaterialAsset, SceneObject } from "./types";
+
+export type Stats = { fps: number; triangles: number; calls: number };
+
+type Entry = {
+  group: THREE.Group;
+  mesh: THREE.Mesh;
+  edges: THREE.LineSegments;
+  pickRev: string;
+  evalKey?: string;
+  evalPoly?: PolyMesh;
+  helper?: THREE.Object3D;
+};
+
+const clay = new THREE.MeshStandardMaterial({ color: "#c9bfb4", roughness: 0.82, metalness: 0.02 });
+const ghostMat = new THREE.MeshBasicMaterial({ color: "#d7d2c8", transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+const selMat = new THREE.MeshBasicMaterial({
+  color: "#e87d0d",
+  transparent: true,
+  opacity: 0.48,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  polygonOffset: true,
+  polygonOffsetFactor: -1,
+});
+const wireInvisible = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+
+export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) => void) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: false, powerPreference: "high-performance" });
+  RectAreaLightUniformsLib.init();
+  renderer.setClearColor(0x2b2b2b, 1);
+  renderer.shadowMap.enabled = false;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  const scene = new THREE.Scene();
+  const persp = new THREE.PerspectiveCamera(42, 1, 0.05, 400);
+  persp.position.set(5.6, 3.8, 6.8);
+  const ortho = new THREE.OrthographicCamera(-6, 6, 4, -4, 0.05, 400);
+  ortho.position.copy(persp.position);
+  let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = persp;
+
+  const orbit = new OrbitControls(camera, canvas);
+  orbit.target.set(0, 0.4, 0);
+  orbit.zoomSpeed = 1.35;
+  orbit.rotateSpeed = 1;
+  orbit.panSpeed = 1;
+  orbit.enableDamping = true;
+  orbit.dampingFactor = 0.08;
+  orbit.mouseButtons.LEFT = -1 as unknown as THREE.MOUSE;
+  orbit.mouseButtons.MIDDLE = THREE.MOUSE.ROTATE;
+  orbit.mouseButtons.RIGHT = THREE.MOUSE.PAN;
+  orbit.touches.ONE = -1 as unknown as THREE.TOUCH;
+  orbit.touches.TWO = THREE.TOUCH.DOLLY_ROTATE;
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environment = env;
+
+  const hemi = new THREE.HemisphereLight(0xe7e2d6, 0x2c2a26, 0.85);
+  scene.add(hemi);
+  const workKey = new THREE.DirectionalLight(0xfff6ea, 1.05);
+  workKey.position.set(4, 8, 5);
+  scene.add(workKey);
+
+  const grid = new THREE.GridHelper(24, 24, 0xc46a1a, 0x3a3a3a);
+  grid.position.y = 0;
+  scene.add(grid);
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(80, 80),
+    new THREE.ShadowMaterial({ opacity: 0.28 }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.001;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  const content = new THREE.Group();
+  scene.add(content);
+  const overlay = new THREE.Group();
+  scene.add(overlay);
+
+  const cursor = new THREE.AxesHelper(0.45);
+  scene.add(cursor);
+
+  const gizmoProxy = new THREE.Object3D();
+  scene.add(gizmoProxy);
+  const transform = new TransformControls(camera, canvas);
+  transform.setMode("translate");
+  scene.add(transform.getHelper());
+
+  const composer = new EffectComposer(renderer);
+  const renderPass = new RenderPass(scene, camera);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.28, 0.45, 0.86);
+  const bokeh = new BokehPass(scene, camera, { focus: 8, aperture: 0.00015, maxblur: 0.008 });
+  const output = new OutputPass();
+  composer.addPass(renderPass);
+  composer.addPass(bloom);
+  composer.addPass(bokeh);
+  composer.addPass(output);
+  bokeh.enabled = false;
+
+  const entries = new Map<string, Entry>();
+  const materials = new Map<string, THREE.MeshPhysicalMaterial>();
+  const textures = new Map<string, THREE.Texture>();
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  let dirty = true;
+  let frames = 0;
+  let lastFps = performance.now();
+  let fps = 60;
+  let gizmoDrag = false;
+  let stroke: null | {
+    kind: "extrude" | "inset" | "sculpt" | "grab";
+    base: PolyMesh;
+    startY: number;
+    faces: number[];
+    hitLocal?: THREE.Vector3;
+    normal?: THREE.Vector3;
+    last?: THREE.Vector3;
+  } = null;
+  let knifePoint: Vec3 | null = null;
+  let viewObjectId: string | null = null;
+  let disposed = false;
+  let liveRatio = Math.min(window.devicePixelRatio || 1, 1.25);
+  renderer.setPixelRatio(liveRatio);
+  let orthoOn = false;
+
+  function fitOrtho() {
+    const aspect = persp.aspect || 1;
+    const dist = Math.max(0.8, ortho.position.distanceTo(orbit.target));
+    const hh = dist * Math.tan(THREE.MathUtils.degToRad(persp.fov) / 2);
+    const hw = hh * aspect;
+    ortho.left = -hw;
+    ortho.right = hw;
+    ortho.top = hh;
+    ortho.bottom = -hh;
+    ortho.updateProjectionMatrix();
+  }
+
+  function bindCamera(next: THREE.PerspectiveCamera | THREE.OrthographicCamera) {
+    camera = next;
+    (orbit as unknown as { object: THREE.Camera }).object = next;
+    renderPass.camera = next;
+    (bokeh as unknown as { camera: THREE.Camera }).camera = next;
+    (transform as unknown as { camera: THREE.Camera }).camera = next;
+  }
+
+  function applyCameraMode(want: boolean) {
+    if (want === orthoOn) return;
+    const prev = camera;
+    const next = want ? ortho : persp;
+    next.position.copy(prev.position);
+    next.quaternion.copy(prev.quaternion);
+    next.up.copy(prev.up);
+    if (want) ortho.zoom = 1;
+    bindCamera(next);
+    orthoOn = want;
+    if (want) fitOrtho();
+    else persp.updateProjectionMatrix();
+    dirty = true;
+  }
+
+  const resize = () => {
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    renderer.setSize(w, h, false);
+    composer.setSize(w, h);
+    bloom.setSize(w, h);
+    persp.aspect = w / h;
+    persp.updateProjectionMatrix();
+    fitOrtho();
+    dirty = true;
+  };
+  const ro = new ResizeObserver(resize);
+  ro.observe(canvas);
+  resize();
+
+  function ndc(ev: PointerEvent) {
+    const rect = canvas.getBoundingClientRect();
+    pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+  }
+
+  function pick(ev: PointerEvent): THREE.Intersection | null {
+    ndc(ev);
+    const meshes = [...entries.values()].map((e) => e.mesh).filter((m) => m.visible || true);
+    const hits = raycaster.intersectObjects(meshes, false);
+    return hits[0] ?? null;
+  }
+
+  function faceOf(hit: THREE.Intersection): number {
+    const map = hit.object.userData.triFace as Uint32Array | undefined;
+    if (!map || hit.faceIndex == null) return -1;
+    return map[hit.faceIndex] ?? -1;
+  }
+
+  function disposeEntry(entry: Entry) {
+    entry.mesh.geometry.dispose();
+    entry.edges.geometry.dispose();
+    entry.helper?.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose?.();
+    });
+    content.remove(entry.group);
+  }
+
+  function textureFrom(url: string, color = false): THREE.Texture {
+    const key = `${color ? "c" : "d"}:${url}`;
+    const found = textures.get(key);
+    if (found) return found;
+    const tex = new THREE.TextureLoader().load(url, () => {
+      dirty = true;
+    });
+    tex.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    textures.set(key, tex);
+    return tex;
+  }
+
+  function applyMaterial(mesh: THREE.Mesh, asset: MaterialAsset | undefined, state: LumenState) {
+    const sig = !asset
+      ? `none|${state.shading}`
+      : `${state.shading}|${asset.id}|${asset.color}|${asset.roughness}|${asset.metalness}|${asset.opacity}|${asset.transmission}|${asset.emission}|${asset.emissionIntensity}|${asset.mapUrl ?? ""}|${asset.normalUrl ?? ""}|${asset.useNodes ? JSON.stringify(asset.nodes) : ""}`;
+    if (mesh.userData.matSig === sig) return;
+    mesh.userData.matSig = sig;
+    if (state.shading === "wire") {
+      mesh.material = wireInvisible;
+      return;
+    }
+    if (state.shading === "solid") {
+      mesh.material = clay;
+      return;
+    }
+    if (!asset) {
+      mesh.material = clay;
+      return;
+    }
+    let mat = materials.get(asset.id);
+    if (!mat) {
+      mat = new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide });
+      materials.set(asset.id, mat);
+    }
+    const baked = bakeMaterial(asset);
+    mat.color.set(baked.color);
+    mat.roughness = THREE.MathUtils.clamp(baked.roughness, 0, 1);
+    mat.metalness = THREE.MathUtils.clamp(baked.metalness, 0, 1);
+    mat.opacity = THREE.MathUtils.clamp(baked.opacity, 0.02, 1);
+    mat.transmission = THREE.MathUtils.clamp(baked.transmission, 0, 1);
+    mat.emissive.set(baked.emission || "#000000");
+    mat.emissiveIntensity = baked.emissionIntensity;
+    mat.transparent = mat.opacity < 0.999 || mat.transmission > 0.01;
+    mat.thickness = mat.transmission > 0 ? 0.5 : 0;
+    mat.ior = 1.45;
+    if (baked.mapCanvas) {
+      const tex = new THREE.CanvasTexture(baked.mapCanvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      mat.map = tex;
+    } else if (asset.mapUrl) {
+      mat.map = textureFrom(asset.mapUrl, true);
+    } else mat.map = null;
+    mat.normalMap = asset.normalUrl ? textureFrom(asset.normalUrl, false) : null;
+    mat.needsUpdate = true;
+    mesh.material = mat;
+  }
+
+  function fillGeometry(geometry: THREE.BufferGeometry, poly: PolyMesh, smooth: boolean, ao: boolean) {
+    const arrays = buildRenderArrays(poly, smooth, ao);
+    geometry.setAttribute("position", new THREE.BufferAttribute(arrays.positions, 3));
+    geometry.setAttribute("normal", new THREE.BufferAttribute(arrays.normals, 3));
+    geometry.setAttribute("uv", new THREE.BufferAttribute(arrays.uvs, 2));
+    if (ao) geometry.setAttribute("color", new THREE.BufferAttribute(arrays.colors, 3));
+    geometry.userData.triFace = arrays.triFace;
+    geometry.computeBoundingSphere();
+  }
+
+  function edgeGeometry(poly: PolyMesh, colorFaces?: Set<number>): THREE.BufferGeometry {
+    const positions: number[] = [];
+    const seen = new Set<string>();
+    poly.faces.forEach((f, fi) => {
+      if (colorFaces && !colorFaces.has(fi)) return;
+      for (let i = 0; i < f.length; i++) {
+        const a = f[i];
+        const b = f[(i + 1) % f.length];
+        const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        positions.push(poly.pos[a * 3], poly.pos[a * 3 + 1], poly.pos[a * 3 + 2], poly.pos[b * 3], poly.pos[b * 3 + 1], poly.pos[b * 3 + 2]);
+      }
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    return geo;
+  }
+
+  function sync() {
+    if (disposed) return;
+    const state = useLumen.getState();
+    applyCameraMode(state.ortho);
+    cursor.position.set(...state.doc.cursor);
+    cursor.visible = true;
+    hemi.visible = state.shading === "solid" || state.shading === "wire";
+    workKey.visible = hemi.visible;
+    scene.environment = state.shading === "rendered" || state.shading === "material" ? env : null;
+    renderer.shadowMap.enabled = state.shading === "rendered";
+    bloom.enabled = state.shading === "rendered";
+    const camObj = state.doc.objects.find((o) => o.kind === "camera");
+    bokeh.enabled = state.shading === "rendered" && !!camObj && (camObj.aperture ?? 0) > 0.001;
+    if (camObj && bokeh.enabled) {
+      const uniforms = (bokeh as unknown as { materialBokeh?: { uniforms: Record<string, { value: number }> } }).materialBokeh?.uniforms
+        ?? (bokeh as unknown as { uniforms?: Record<string, { value: number }> }).uniforms;
+      if (uniforms?.focus) uniforms.focus.value = camObj.focus ?? 8;
+      if (uniforms?.aperture) uniforms.aperture.value = (camObj.aperture ?? 0.02) * 0.01;
+    }
+
+    const seenIds = new Set<string>();
+    for (const obj of state.doc.objects) {
+      seenIds.add(obj.id);
+      let entry = entries.get(obj.id);
+      if (!entry) {
+        const group = new THREE.Group();
+        const mesh = new THREE.Mesh(new THREE.BufferGeometry(), clay);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        const edges = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x1a1a22 }));
+        group.add(mesh, edges);
+        content.add(group);
+        entry = { group, mesh, edges, pickRev: "" };
+        entries.set(obj.id, entry);
+      }
+      entry.group.visible = obj.visible;
+      const pose = state.playing ? sampleObject(obj, state.frame, state.doc.settings.interp) : null;
+      if (!gizmoDrag || obj.id !== state.activeId) {
+        const p = pose?.position ?? obj.position;
+        const r = pose?.rotation ?? obj.rotation;
+        const sc = pose?.scale ?? obj.scale;
+        entry.group.position.set(p[0], p[1], p[2]);
+        entry.group.rotation.set(r[0], r[1], r[2]);
+        entry.group.scale.set(sc[0], sc[1], sc[2]);
+      }
+      if (obj.kind !== "mesh" || !obj.geometryId) {
+        entry.mesh.visible = false;
+        entry.edges.visible = false;
+        syncHelper(entry, obj, state);
+        continue;
+      }
+      const asset = state.doc.geometries[obj.geometryId];
+      if (!asset) continue;
+      const useEval = state.mode === "object" || state.mode === "material" || (state.mode === "edit" && state.previewMods && !stroke);
+      let poly = asset.mesh;
+      const evalKey = `${asset.rev}|${useEval}|${JSON.stringify(obj.modifiers)}`;
+      if (useEval && obj.modifiers.length) {
+        if (entry.evalKey !== evalKey) {
+          try {
+            entry.evalPoly = evaluateMesh(obj, state.doc);
+          } catch (err) {
+            entry.evalPoly = asset.mesh;
+            state.setError(err instanceof Error ? err.message : "Modifier failed");
+          }
+          entry.evalKey = evalKey;
+        }
+        poly = entry.evalPoly ?? asset.mesh;
+      }
+      if (obj.armatureId && state.playing && obj.bones == null) {
+        const arm = state.doc.objects.find((o) => o.id === obj.armatureId);
+        if (arm?.bones && pose) {
+          const posed = arm.bones.map((b) => ({ ...b, rotation: pose.boneRot[b.id] ?? b.rotation }));
+          void posed;
+        }
+      }
+      const ao = state.shading === "rendered";
+      const rev = `${asset.rev}|${obj.modifiers.map((m) => `${m.id}${m.enabled}${m.levels}${m.amount}`).join(",")}|${obj.smooth}|${useEval}|${ao}|${state.showTopology}`;
+      if (entry.pickRev !== rev) {
+        fillGeometry(entry.mesh.geometry, poly, obj.smooth || state.shading !== "solid", ao);
+        entry.mesh.userData.triFace = entry.mesh.geometry.userData.triFace;
+        entry.edges.geometry.dispose();
+        entry.edges.geometry = edgeGeometry(poly);
+        entry.pickRev = rev;
+      }
+      entry.mesh.visible = true;
+      const matAsset = state.doc.materials.find((m) => m.id === obj.materialId);
+      applyMaterial(entry.mesh, matAsset, state);
+      const standard = entry.mesh.material as THREE.MeshStandardMaterial;
+      if (standard && "vertexColors" in standard) standard.vertexColors = ao;
+      entry.edges.visible = state.shading === "wire" || state.shading === "solid" || state.mode === "edit" || state.showTopology;
+      (entry.edges.material as THREE.LineBasicMaterial).color.set(state.shading === "wire" ? 0xd7d2ea : 0x24222c);
+      syncHelper(entry, obj, state);
+    }
+    for (const [id, entry] of entries) {
+      if (!seenIds.has(id)) {
+        disposeEntry(entry);
+        entries.delete(id);
+      }
+    }
+    syncOverlay(state);
+    syncGizmo(state);
+    dirty = true;
+  }
+
+  function syncHelper(entry: Entry, obj: SceneObject, state: LumenState) {
+    if (obj.kind === "mesh") {
+      entry.helper?.removeFromParent();
+      entry.helper = undefined;
+      return;
+    }
+    const pose = state.playing ? sampleObject(obj, state.frame, state.doc.settings.interp) : null;
+    const boneKey = obj.bones?.map((b) => {
+      const r = pose?.boneRot[b.id] ?? b.rotation;
+      return `${b.id}:${r.join(",")}:${b.head.join(",")}:${b.tail.join(",")}`;
+    }).join("|") ?? "";
+    const key = `${obj.kind}|${obj.light}|${obj.lightColor}|${obj.lightIntensity}|${obj.lightDistance}|${obj.lightAngle}|${obj.fov}|${state.shading}|${boneKey}|${state.selectedIds.includes(obj.id)}`;
+    if (entry.group.userData.helperKey === key && entry.helper) return;
+    entry.group.userData.helperKey = key;
+    const oldTarget = entry.group.userData.lightTarget as THREE.Object3D | undefined;
+    if (oldTarget) scene.remove(oldTarget);
+    entry.group.userData.lightTarget = undefined;
+    if (entry.helper) {
+      entry.helper.traverse((o) => {
+        const m = o as THREE.Mesh;
+        m.geometry?.dispose?.();
+      });
+      entry.helper.removeFromParent();
+    }
+    const g = new THREE.Group();
+    entry.group.add(g);
+    entry.helper = g;
+    const selected = state.selectedIds.includes(obj.id) || state.activeId === obj.id;
+    if (obj.kind === "light") {
+      const color = new THREE.Color(obj.lightColor || "#fff");
+      if (obj.light === "ambient") {
+        g.add(new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), new THREE.MeshBasicMaterial({ color })));
+        const amb = new THREE.AmbientLight(color, obj.lightIntensity ?? 0.4);
+        g.add(amb);
+      } else if (obj.light === "point") {
+        const light = new THREE.PointLight(color, obj.lightIntensity ?? 4, obj.lightDistance ?? 12, obj.lightDecay ?? 2);
+        light.castShadow = state.shading === "rendered";
+        g.add(light);
+        g.add(new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 8), new THREE.MeshBasicMaterial({ color })));
+      } else if (obj.light === "spot") {
+        const light = new THREE.SpotLight(color, obj.lightIntensity ?? 6, obj.lightDistance ?? 16, obj.lightAngle ?? Math.PI / 7, 0.4, obj.lightDecay ?? 2);
+        light.castShadow = state.shading === "rendered";
+        light.target.position.set(0, -1, 0);
+        g.add(light, light.target);
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.28, 10), new THREE.MeshBasicMaterial({ color }));
+        cone.rotation.x = Math.PI;
+        g.add(cone);
+      } else if (obj.light === "area") {
+        const light = new THREE.RectAreaLight(color, obj.lightIntensity ?? 8, 1.6, 1.6);
+        g.add(light);
+        g.add(new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.6), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.35 })));
+      } else {
+        const light = new THREE.DirectionalLight(color, obj.lightIntensity ?? 3);
+        light.castShadow = state.shading === "rendered";
+        light.shadow.mapSize.set(512, 512);
+        light.shadow.camera.near = 0.5;
+        light.shadow.camera.far = 40;
+        light.shadow.camera.left = -8;
+        light.shadow.camera.right = 8;
+        light.shadow.camera.top = 8;
+        light.shadow.camera.bottom = -8;
+        light.target.position.set(0, 0, 0);
+        scene.add(light.target);
+        entry.group.userData.lightTarget = light.target;
+        g.add(light);
+        g.add(new THREE.DirectionalLightHelper(light, 0.4, color));
+      }
+    }
+    if (obj.kind === "camera") {
+      const cam = new THREE.PerspectiveCamera(obj.fov ?? 45, 1.6, 0.1, 3);
+      g.add(new THREE.CameraHelper(cam));
+    }
+    if (obj.kind === "armature" && obj.bones) {
+      const bones = obj.bones.map((b) => ({ ...b, rotation: pose?.boneRot[b.id] ?? b.rotation }));
+      const posed = posedBones(bones);
+      const positions: number[] = [];
+      for (const b of bones) {
+        const p = posed.get(b.id);
+        if (!p) continue;
+        positions.push(p.head[0], p.head[1], p.head[2], p.tail[0], p.tail[1], p.tail[2]);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      g.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: selected ? 0xf4f1ea : 0xc9bfb4 })));
+      for (const b of bones) {
+        const p = posed.get(b.id);
+        if (!p) continue;
+        const joint = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0xe7c9a4 }));
+        joint.position.set(p.head[0], p.head[1], p.head[2]);
+        g.add(joint);
+      }
+    }
+    if (obj.kind === "empty") g.add(new THREE.AxesHelper(0.35));
+  }
+
+  let overlaySig = "";
+  function syncOverlay(state: LumenState) {
+    const sig = `${state.mode}|${state.showTopology}|${state.elem}|${state.activeId}|${state.revision}|${state.selFaces.join(".")}|${state.selVerts.join(".")}`;
+    if (sig === overlaySig) return;
+    overlaySig = sig;
+    while (overlay.children.length) {
+      const child = overlay.children[0] as THREE.Mesh;
+      overlay.remove(child);
+      child.geometry?.dispose?.();
+    }
+    if (state.mode !== "edit" && !state.showTopology) return;
+    const obj = state.doc.objects.find((o) => o.id === state.activeId && o.kind === "mesh");
+    if (!obj?.geometryId) return;
+    const poly = state.doc.geometries[obj.geometryId]?.mesh;
+    if (!poly) return;
+    const entry = entries.get(obj.id);
+    if (!entry) return;
+    if (state.selFaces.length) {
+      const sub: PolyMesh = { pos: poly.pos, faces: state.selFaces.map((i) => poly.faces[i]).filter(Boolean) };
+      const geo = new THREE.BufferGeometry();
+      fillGeometry(geo, sub, false, false);
+      const mesh = new THREE.Mesh(geo, selMat);
+      mesh.position.copy(entry.group.position);
+      mesh.quaternion.copy(entry.group.quaternion);
+      mesh.scale.copy(entry.group.scale);
+      overlay.add(mesh);
+    }
+    if (state.elem === "vert" || state.selVerts.length) {
+      const positions: number[] = [];
+      const ids = state.selVerts.length ? state.selVerts : [];
+      for (const i of ids) positions.push(poly.pos[i * 3], poly.pos[i * 3 + 1], poly.pos[i * 3 + 2]);
+      if (positions.length) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+        const points = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xe87d0d, size: 0.07 }));
+        points.position.copy(entry.group.position);
+        points.quaternion.copy(entry.group.quaternion);
+        points.scale.copy(entry.group.scale);
+        overlay.add(points);
+      }
+    }
+    if (state.showTopology) {
+      const info = topologyInfo(poly);
+      const set = new Set(info.ngonFaces);
+      if (set.size) {
+        const lines = new THREE.LineSegments(edgeGeometry(poly, set), new THREE.LineBasicMaterial({ color: 0xe0b44a }));
+        lines.position.copy(entry.group.position);
+        lines.quaternion.copy(entry.group.quaternion);
+        lines.scale.copy(entry.group.scale);
+        overlay.add(lines);
+      }
+    }
+  }
+
+  function editPivot(state: LumenState, obj: SceneObject, entry: Entry): THREE.Vector3 {
+    if (state.pivot === "cursor") return new THREE.Vector3(...state.doc.cursor);
+    const poly = obj.geometryId ? state.doc.geometries[obj.geometryId]?.mesh : null;
+    const ids = state.selVerts;
+    if (!poly || ids.length === 0) return entry.group.position.clone();
+    const worldOf = (i: number) => new THREE.Vector3(poly.pos[i * 3], poly.pos[i * 3 + 1], poly.pos[i * 3 + 2]).applyMatrix4(entry.group.matrixWorld);
+    if (state.pivot === "individual" && ids.length === 1) return worldOf(ids[0]);
+    if (state.pivot === "bbox") {
+      const box = new THREE.Box3();
+      for (const i of ids) box.expandByPoint(worldOf(i));
+      return box.getCenter(new THREE.Vector3());
+    }
+    const c = new THREE.Vector3();
+    for (const i of ids) c.add(worldOf(i));
+    return c.multiplyScalar(1 / ids.length);
+  }
+
+  function objectPivot(state: LumenState, obj: SceneObject): THREE.Vector3 {
+    if (state.pivot === "cursor") return new THREE.Vector3(...state.doc.cursor);
+    const ids = state.selectedIds.length ? state.selectedIds : [obj.id];
+    if (state.pivot === "individual" || (state.pivot === "median" && ids.length <= 1)) {
+      return entries.get(obj.id)?.group.position.clone() ?? new THREE.Vector3();
+    }
+    if (state.pivot === "bbox") {
+      const box = new THREE.Box3();
+      for (const id of ids) {
+        const entry = entries.get(id);
+        if (entry) box.expandByObject(entry.mesh);
+      }
+      if (!box.isEmpty()) return box.getCenter(new THREE.Vector3());
+    }
+    const c = new THREE.Vector3();
+    let n = 0;
+    for (const id of ids) {
+      const entry = entries.get(id);
+      if (!entry) continue;
+      c.add(entry.group.position);
+      n += 1;
+    }
+    return n ? c.multiplyScalar(1 / n) : new THREE.Vector3();
+  }
+
+  let pivotObjects = false;
+  const objectStarts = new Map<string, THREE.Matrix4>();
+
+  function syncGizmo(state: LumenState) {
+    const tool = state.tool;
+    const show = !state.playing && (tool === "move" || tool === "rotate" || tool === "scale") && (state.mode === "object" || (state.mode === "edit" && state.selVerts.length > 0));
+    const obj = state.doc.objects.find((o) => o.id === state.activeId);
+    if (!show || !obj || obj.locked) {
+      transform.detach();
+      pivotObjects = false;
+      return;
+    }
+    if (gizmoDrag) return;
+    const entry = entries.get(obj.id);
+    const ids = state.selectedIds.length ? state.selectedIds : [obj.id];
+    const simpleObject = state.mode === "object" && (state.pivot === "individual" || (state.pivot === "median" && ids.length <= 1));
+    pivotObjects = state.mode === "object" && !simpleObject;
+    if (simpleObject && entry) transform.attach(entry.group);
+    else if (state.mode === "object") {
+      gizmoProxy.position.copy(objectPivot(state, obj));
+      gizmoProxy.rotation.set(0, 0, 0);
+      gizmoProxy.scale.set(1, 1, 1);
+      gizmoProxy.updateMatrixWorld(true);
+      transform.attach(gizmoProxy);
+    } else if (obj.geometryId && entry) {
+      gizmoProxy.position.copy(editPivot(state, obj, entry));
+      gizmoProxy.rotation.set(0, 0, 0);
+      gizmoProxy.scale.set(1, 1, 1);
+      transform.attach(gizmoProxy);
+    }
+    transform.setMode(tool === "rotate" ? "rotate" : tool === "scale" ? "scale" : "translate");
+    transform.translationSnap = state.snapGrid ? state.gridSize : null;
+    transform.rotationSnap = state.snapGrid ? Math.PI / 12 : null;
+    transform.setSize(state.beginner ? 1.05 : 0.85);
+  }
+
+  let dragStart = new THREE.Matrix4();
+  let vertStart: number[] | null = null;
+
+  transform.addEventListener("mouseDown", () => {
+    const state = useLumen.getState();
+    gizmoDrag = true;
+    orbit.enabled = false;
+    state.beginChange();
+    dragStart.copy(transform.object?.matrixWorld ?? new THREE.Matrix4());
+    objectStarts.clear();
+    if (pivotObjects) {
+      const ids = state.selectedIds.length ? state.selectedIds : state.activeId ? [state.activeId] : [];
+      for (const id of ids) {
+        const entry = entries.get(id);
+        if (entry) objectStarts.set(id, entry.group.matrix.clone());
+      }
+    }
+    if (state.mode === "edit") {
+      const obj = state.doc.objects.find((o) => o.id === state.activeId);
+      const mesh = obj?.geometryId ? state.doc.geometries[obj.geometryId].mesh : null;
+      vertStart = mesh ? mesh.pos.slice() : null;
+    }
+  });
+  transform.addEventListener("objectChange", () => {
+    const state = useLumen.getState();
+    dirty = true;
+    if (pivotObjects && transform.object) {
+      const current = transform.object.matrixWorld.clone();
+      const delta = new THREE.Matrix4().copy(dragStart).invert().premultiply(current);
+      for (const [id, start] of objectStarts) {
+        const entry = entries.get(id);
+        if (!entry) continue;
+        delta.clone().multiply(start).decompose(entry.group.position, entry.group.quaternion, entry.group.scale);
+      }
+      return;
+    }
+    if (state.mode !== "edit" || !vertStart || !transform.object) return;
+    const obj = state.doc.objects.find((o) => o.id === state.activeId);
+    const entry = obj ? entries.get(obj.id) : undefined;
+    if (!obj?.geometryId || !entry) return;
+    const current = transform.object.matrixWorld.clone();
+    const delta = new THREE.Matrix4().copy(dragStart).invert().premultiply(current);
+    const base = state.doc.geometries[obj.geometryId].mesh;
+    const pos = vertStart.slice();
+    const weights = state.proportional ? proportionalWeights({ ...base, pos: vertStart }, state.selVerts, state.propRadius) : null;
+    const partners = state.symmetryX ? symmetryPartners({ ...base, pos: vertStart }, 0, 0.02) : null;
+    const v = new THREE.Vector3();
+    const applyIndex = (i: number, w: number, mirror: boolean) => {
+      v.set(vertStart![i * 3], vertStart![i * 3 + 1], vertStart![i * 3 + 2]);
+      v.applyMatrix4(entry.group.matrixWorld);
+      const moved = v.clone().applyMatrix4(delta);
+      const blended = v.clone().lerp(moved, w);
+      if (mirror) {
+        const dx = blended.x - v.x;
+        blended.x = v.x - dx;
+      }
+      blended.applyMatrix4(entry.group.matrixWorld.clone().invert());
+      pos[i * 3] = blended.x;
+      pos[i * 3 + 1] = blended.y;
+      pos[i * 3 + 2] = blended.z;
+    };
+    const indices = weights ? [...weights.keys()] : state.selVerts;
+    for (const i of indices) applyIndex(i, weights?.get(i) ?? 1, false);
+    if (partners) {
+      for (const i of state.selVerts) {
+        const p = partners[i];
+        if (p >= 0 && p !== i) applyIndex(p, 1, true);
+      }
+    }
+    state.writeMesh({ pos, faces: base.faces.map((f) => f.slice()), uvs: base.uvs });
+  });
+  transform.addEventListener("mouseUp", () => {
+    const state = useLumen.getState();
+    gizmoDrag = false;
+    orbit.enabled = true;
+    if (state.mode === "object") {
+      const ids = objectStarts.size ? [...objectStarts.keys()] : state.activeId ? [state.activeId] : [];
+      for (const id of ids) {
+        const entry = entries.get(id);
+        if (!entry) continue;
+        let pos = entry.group.position.clone();
+        if (state.snapVert) {
+          const near = nearestVert(pos, id, Math.max(0.2, state.gridSize));
+          if (near) {
+            pos = near;
+            entry.group.position.copy(near);
+          }
+        }
+        const r = entry.group.rotation;
+        const sc = entry.group.scale;
+        state.setTransform(id, {
+          position: [pos.x, pos.y, pos.z],
+          rotation: [r.x, r.y, r.z],
+          scale: [sc.x, sc.y, sc.z],
+        }, true);
+      }
+    } else if (state.snapVert && state.mode === "edit" && vertStart && state.activeId) {
+      const obj = state.doc.objects.find((o) => o.id === state.activeId);
+      const entry = obj ? entries.get(obj.id) : undefined;
+      const mesh = obj?.geometryId ? state.doc.geometries[obj.geometryId].mesh : null;
+      if (obj && entry && mesh) {
+        const pos = mesh.pos.slice();
+        const inv = entry.group.matrixWorld.clone().invert();
+        for (const i of state.selVerts) {
+          const world = new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]).applyMatrix4(entry.group.matrixWorld);
+          const near = nearestVert(world, obj.id, Math.max(0.12, state.gridSize * 0.5));
+          if (!near) continue;
+          near.applyMatrix4(inv);
+          pos[i * 3] = near.x;
+          pos[i * 3 + 1] = near.y;
+          pos[i * 3 + 2] = near.z;
+        }
+        state.writeMesh({ pos, faces: mesh.faces.map((f) => f.slice()), uvs: mesh.uvs });
+      }
+    }
+    objectStarts.clear();
+    vertStart = null;
+    dirty = true;
+  });
+
+  function nearestVert(world: THREE.Vector3, excludeId: string, maxDist: number): THREE.Vector3 | null {
+    let best: THREE.Vector3 | null = null;
+    let bestD = maxDist * maxDist;
+    for (const [id, entry] of entries) {
+      if (id === excludeId || !entry.group.visible) continue;
+      const attr = entry.mesh.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+      if (!attr) continue;
+      const step = Math.max(1, Math.floor(attr.count / 600));
+      for (let i = 0; i < attr.count; i += step) {
+        const v = new THREE.Vector3().fromBufferAttribute(attr, i).applyMatrix4(entry.group.matrixWorld);
+        const d = v.distanceToSquared(world);
+        if (d < bestD && d > 1e-8) {
+          bestD = d;
+          best = v.clone();
+        }
+      }
+    }
+    return best;
+  }
+
+  function selectFromHit(hit: THREE.Intersection, additive: boolean) {
+    const state = useLumen.getState();
+    const id = [...entries.entries()].find(([, e]) => e.mesh === hit.object)?.[0];
+    if (!id) return;
+    if (state.mode === "object" || state.mode === "material") {
+      if (additive) state.toggleSelect(id);
+      else state.selectOnly(id);
+      return;
+    }
+    state.selectOnly(id);
+    const poly = state.doc.objects.find((o) => o.id === id)?.geometryId;
+    const mesh = poly ? state.doc.geometries[poly].mesh : null;
+    const fi = faceOf(hit);
+    if (!mesh || fi < 0) return;
+    if (state.elem === "face") {
+      const next = additive ? Array.from(new Set([...state.selFaces, fi])) : [fi];
+      state.setElementSelection({ faces: next });
+    } else if (state.elem === "vert") {
+      const face = mesh.faces[fi];
+      let best = face[0];
+      let bestD = Infinity;
+      for (const vi of face) {
+        const p = new THREE.Vector3(mesh.pos[vi * 3], mesh.pos[vi * 3 + 1], mesh.pos[vi * 3 + 2]);
+        p.applyMatrix4((hit.object as THREE.Object3D).matrixWorld);
+        const d = p.distanceToSquared(hit.point);
+        if (d < bestD) { bestD = d; best = vi; }
+      }
+      const next = additive ? Array.from(new Set([...state.selVerts, best])) : [best];
+      state.setElementSelection({ verts: next });
+    } else {
+      const face = mesh.faces[fi];
+      let best: [number, number] = [face[0], face[1]];
+      let bestD = Infinity;
+      for (let i = 0; i < face.length; i++) {
+        const a = face[i];
+        const b = face[(i + 1) % face.length];
+        const pa = new THREE.Vector3(mesh.pos[a * 3], mesh.pos[a * 3 + 1], mesh.pos[a * 3 + 2]).applyMatrix4((hit.object as THREE.Object3D).matrixWorld);
+        const pb = new THREE.Vector3(mesh.pos[b * 3], mesh.pos[b * 3 + 1], mesh.pos[b * 3 + 2]).applyMatrix4((hit.object as THREE.Object3D).matrixWorld);
+        const mid = pa.clone().add(pb).multiplyScalar(0.5);
+        const d = mid.distanceToSquared(hit.point);
+        if (d < bestD) { bestD = d; best = [a, b]; }
+      }
+      const next = additive ? [...state.selEdges, best] : [best];
+      state.setElementSelection({ edges: next });
+    }
+  }
+
+  const marquee = document.createElement("div");
+  marquee.className = "lm-marquee";
+  const lassoSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  lassoSvg.setAttribute("class", "lm-lasso");
+  const lassoPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  lassoSvg.appendChild(lassoPath);
+  canvas.parentElement?.appendChild(marquee);
+  canvas.parentElement?.appendChild(lassoSvg);
+
+  type Region = { kind: "box" | "lasso"; x: number; y: number; pts: { x: number; y: number }[] };
+  let region: Region | null = null;
+
+  function hideRegion() {
+    marquee.style.display = "none";
+    lassoSvg.style.display = "none";
+  }
+
+  function paintRegion(r: Region) {
+    const host = canvas.getBoundingClientRect();
+    if (r.kind === "box") {
+      lassoSvg.style.display = "none";
+      const x = Math.min(r.x, r.pts[r.pts.length - 1]?.x ?? r.x);
+      const y = Math.min(r.y, r.pts[r.pts.length - 1]?.y ?? r.y);
+      const w = Math.abs((r.pts[r.pts.length - 1]?.x ?? r.x) - r.x);
+      const h = Math.abs((r.pts[r.pts.length - 1]?.y ?? r.y) - r.y);
+      marquee.style.display = "block";
+      marquee.style.left = `${x - host.left}px`;
+      marquee.style.top = `${y - host.top}px`;
+      marquee.style.width = `${w}px`;
+      marquee.style.height = `${h}px`;
+      return;
+    }
+    marquee.style.display = "none";
+    lassoSvg.style.display = "block";
+    lassoSvg.style.left = "0";
+    lassoSvg.style.top = "0";
+    lassoSvg.style.width = "100%";
+    lassoSvg.style.height = "100%";
+    const d = r.pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x - host.left} ${p.y - host.top}`).join(" ");
+    lassoPath.setAttribute("d", `${d} Z`);
+  }
+
+  function screenOf(world: THREE.Vector3) {
+    const p = world.clone().project(camera);
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: rect.left + (p.x * 0.5 + 0.5) * rect.width,
+      y: rect.top + (-p.y * 0.5 + 0.5) * rect.height,
+      behind: p.z > 1,
+    };
+  }
+
+  function inRegion(x: number, y: number, r: Region) {
+    if (r.kind === "box") {
+      const x1 = Math.min(r.x, r.pts.at(-1)?.x ?? r.x);
+      const x2 = Math.max(r.x, r.pts.at(-1)?.x ?? r.x);
+      const y1 = Math.min(r.y, r.pts.at(-1)?.y ?? r.y);
+      const y2 = Math.max(r.y, r.pts.at(-1)?.y ?? r.y);
+      return x >= x1 && x <= x2 && y >= y1 && y <= y2;
+    }
+    const pts = r.pts;
+    let c = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const pi = pts[i];
+      const pj = pts[j];
+      const dy = pj.y - pi.y || 1e-6;
+      if ((pi.y > y) !== (pj.y > y) && x < ((pj.x - pi.x) * (y - pi.y)) / dy + pi.x) c = !c;
+    }
+    return c;
+  }
+
+  function finishRegion(r: Region, additive: boolean) {
+    const state = useLumen.getState();
+    if (state.mode === "edit") {
+      const obj = state.doc.objects.find((o) => o.id === state.activeId && o.kind === "mesh");
+      const entry = obj ? entries.get(obj.id) : undefined;
+      const mesh = obj?.geometryId ? state.doc.geometries[obj.geometryId].mesh : null;
+      if (!obj || !entry || !mesh) return;
+      if (state.elem === "vert") {
+        const hits: number[] = [];
+        for (let i = 0; i < mesh.pos.length / 3; i++) {
+          const s = screenOf(new THREE.Vector3(mesh.pos[i * 3], mesh.pos[i * 3 + 1], mesh.pos[i * 3 + 2]).applyMatrix4(entry.group.matrixWorld));
+          if (!s.behind && inRegion(s.x, s.y, r)) hits.push(i);
+        }
+        state.setElementSelection({ verts: additive ? Array.from(new Set([...state.selVerts, ...hits])) : hits });
+        state.setStatus(hits.length ? `Selected ${hits.length} vertices.` : "Nothing inside the selection.");
+        return;
+      }
+      if (state.elem === "edge") {
+        const hits: [number, number][] = [];
+        const seen = new Set<string>();
+        mesh.faces.forEach((face) => {
+          for (let i = 0; i < face.length; i++) {
+            const a = face[i];
+            const b = face[(i + 1) % face.length];
+            const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const mid = new THREE.Vector3(
+              (mesh.pos[a * 3] + mesh.pos[b * 3]) / 2,
+              (mesh.pos[a * 3 + 1] + mesh.pos[b * 3 + 1]) / 2,
+              (mesh.pos[a * 3 + 2] + mesh.pos[b * 3 + 2]) / 2,
+            ).applyMatrix4(entry.group.matrixWorld);
+            const s = screenOf(mid);
+            if (!s.behind && inRegion(s.x, s.y, r)) hits.push([a, b]);
+          }
+        });
+        state.setElementSelection({ edges: additive ? [...state.selEdges, ...hits] : hits });
+        state.setStatus(hits.length ? `Selected ${hits.length} edges.` : "Nothing inside the selection.");
+        return;
+      }
+      const faces: number[] = [];
+      mesh.faces.forEach((face, fi) => {
+        let x = 0, y = 0, z = 0;
+        for (const i of face) { x += mesh.pos[i * 3]; y += mesh.pos[i * 3 + 1]; z += mesh.pos[i * 3 + 2]; }
+        const s = screenOf(new THREE.Vector3(x / face.length, y / face.length, z / face.length).applyMatrix4(entry.group.matrixWorld));
+        if (!s.behind && inRegion(s.x, s.y, r)) faces.push(fi);
+      });
+      state.setElementSelection({ faces: additive ? Array.from(new Set([...state.selFaces, ...faces])) : faces });
+      state.setStatus(faces.length ? `Selected ${faces.length} faces.` : "Nothing inside the selection.");
+      return;
+    }
+    const ids: string[] = [];
+    for (const [id, entry] of entries) {
+      if (!entry.group.visible) continue;
+      const s = screenOf(entry.group.position.clone());
+      if (!s.behind && inRegion(s.x, s.y, r)) ids.push(id);
+    }
+    if (additive) {
+      const next = Array.from(new Set([...state.selectedIds, ...ids]));
+      useLumen.setState({ selectedIds: next, activeId: next[0] ?? state.activeId });
+    } else {
+      state.selectOnly(ids[0] ?? null);
+      if (ids.length > 1) useLumen.setState({ selectedIds: ids, activeId: ids[0] });
+    }
+    state.setStatus(ids.length ? `Selected ${ids.length} objects.` : "Nothing inside the selection.");
+  }
+
+  let downX = 0;
+  let downY = 0;
+  let moved = false;
+  let activePointer = -1;
+  let navDrag: null | { mode: "orbit" | "pan"; x: number; y: number } = null;
+
+  function nudgeView(dx: number, dy: number, mode: "orbit" | "pan") {
+    if (mode === "pan") {
+      const dist = Math.max(0.8, camera.position.distanceTo(orbit.target));
+      const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+      const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+      const pan = new THREE.Vector3().addScaledVector(right, -dx * dist * 0.0022).addScaledVector(up, dy * dist * 0.0022);
+      camera.position.add(pan);
+      orbit.target.add(pan);
+    } else {
+      const offset = new THREE.Vector3().subVectors(camera.position, orbit.target);
+      const sph = new THREE.Spherical().setFromVector3(offset);
+      sph.theta -= dx * 0.01;
+      sph.phi = Math.max(0.08, Math.min(Math.PI - 0.08, sph.phi - dy * 0.01));
+      offset.setFromSpherical(sph);
+      camera.position.copy(orbit.target).add(offset);
+      camera.lookAt(orbit.target);
+    }
+    if (camera === ortho) fitOrtho();
+    dirty = true;
+  }
+
+  function beginNav(ev: PointerEvent, mode: "orbit" | "pan") {
+    navDrag = { mode, x: ev.clientX, y: ev.clientY };
+    downX = ev.clientX;
+    downY = ev.clientY;
+    moved = false;
+    activePointer = ev.pointerId;
+    orbit.enabled = false;
+    canvas.setPointerCapture(ev.pointerId);
+    ev.stopPropagation();
+    ev.preventDefault();
+  }
+
+  function onPointerDown(ev: PointerEvent) {
+    if (transform.dragging || transform.axis) return;
+    if (ev.button === 1 || (ev.button === 0 && ev.altKey)) {
+      beginNav(ev, ev.shiftKey ? "pan" : "orbit");
+      return;
+    }
+    if (ev.button !== 0) return;
+    const state = useLumen.getState();
+    const hit = pick(ev);
+    downX = ev.clientX;
+    downY = ev.clientY;
+    moved = false;
+    activePointer = ev.pointerId;
+    const tool = state.tool;
+    if (tool === "select" && (state.selectMode === "box" || state.selectMode === "lasso")) {
+      region = { kind: state.selectMode, x: ev.clientX, y: ev.clientY, pts: [{ x: ev.clientX, y: ev.clientY }] };
+      canvas.setPointerCapture(ev.pointerId);
+      ev.stopPropagation();
+      return;
+    }
+    if (!hit && (tool === "select" || tool === "move" || tool === "rotate" || tool === "scale")) {
+      beginNav(ev, ev.shiftKey ? "pan" : "orbit");
+      return;
+    }
+    if ((state.mode === "edit" && (tool === "extrude" || tool === "inset" || tool === "loopcut" || tool === "knife")) || state.mode === "sculpt") {
+      ev.stopPropagation();
+      canvas.setPointerCapture(ev.pointerId);
+    }
+    if (state.mode === "sculpt" && hit && state.activeId) {
+      const obj = state.doc.objects.find((o) => o.id === state.activeId);
+      const base = obj?.geometryId ? cloneMesh(state.doc.geometries[obj.geometryId].mesh) : null;
+      if (base && obj) {
+        state.beginChange();
+        const local = hit.point.clone().applyMatrix4(hit.object.matrixWorld.clone().invert());
+        stroke = { kind: state.brush === "grab" ? "grab" : "sculpt", base, startY: ev.clientY, faces: [], hitLocal: local, normal: hit.normal?.clone() ?? new THREE.Vector3(0, 1, 0), last: hit.point.clone() };
+      }
+      return;
+    }
+    if (state.mode === "edit" && (tool === "extrude" || tool === "inset") && hit) {
+      selectFromHit(hit, ev.shiftKey);
+      const latest = useLumen.getState();
+      const obj = latest.doc.objects.find((o) => o.id === latest.activeId);
+      const base = obj?.geometryId ? cloneMesh(latest.doc.geometries[obj.geometryId].mesh) : null;
+      const faces = latest.selFaces.length ? latest.selFaces.slice() : [];
+      if (base && faces.length) {
+        latest.beginChange();
+        stroke = { kind: tool, base, startY: ev.clientY, faces };
+      }
+    }
+  }
+
+  function onPointerMove(ev: PointerEvent) {
+    if (navDrag && ev.pointerId === activePointer) {
+      const dx = ev.clientX - navDrag.x;
+      const dy = ev.clientY - navDrag.y;
+      navDrag.x = ev.clientX;
+      navDrag.y = ev.clientY;
+      if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 3) moved = true;
+      if (moved) nudgeView(dx, dy, navDrag.mode);
+      ev.stopPropagation();
+      return;
+    }
+    if (ev.pointerId !== activePointer) return;
+    if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 4) moved = true;
+    if (region) {
+      if (region.kind === "box") region.pts = [{ x: ev.clientX, y: ev.clientY }];
+      else region.pts.push({ x: ev.clientX, y: ev.clientY });
+      paintRegion(region);
+      ev.stopPropagation();
+      return;
+    }
+    const state = useLumen.getState();
+    if (!stroke) return;
+    ev.stopPropagation();
+    if (stroke.kind === "extrude" || stroke.kind === "inset") {
+      const dist = (stroke.startY - ev.clientY) * 0.01;
+      const mesh = stroke.kind === "extrude" ? extrudeFaces(stroke.base, stroke.faces, dist) : insetFaces(stroke.base, stroke.faces, Math.max(0.01, Math.abs(dist)));
+      state.writeMesh(mesh);
+      return;
+    }
+    if (stroke.kind === "sculpt" || stroke.kind === "grab") {
+      const hit = pick(ev);
+      applySculpt(state, stroke, hit, ev);
+    }
+    dirty = true;
+  }
+
+  function applySculpt(state: LumenState, s: NonNullable<typeof stroke>, hit: THREE.Intersection | null, ev: PointerEvent) {
+    const obj = state.doc.objects.find((o) => o.id === state.activeId);
+    const entry = obj ? entries.get(obj.id) : undefined;
+    if (!obj || !entry || !s.base) return;
+    const mesh = cloneMesh(s.kind === "grab" ? s.base : state.doc.geometries[obj.geometryId!].mesh);
+    const radius = state.brushRadius;
+    const strength = state.brushStrength * 0.15;
+    const point = (hit?.point ?? s.last ?? new THREE.Vector3()).clone();
+    const normal = (hit?.face && hit.normal ? hit.normal.clone() : s.normal ?? new THREE.Vector3(0, 1, 0)).normalize();
+    const prev = s.last ?? point;
+    const delta = point.clone().sub(prev);
+    const partners = state.symmetryX ? symmetryPartners(mesh, 0, radius * 0.25) : null;
+    const localPoint = point.clone().applyMatrix4(entry.group.matrixWorld.clone().invert());
+    const positions = mesh.pos;
+    const n = positions.length / 3;
+    for (let i = 0; i < n; i++) {
+      const v = new THREE.Vector3(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
+      const world = v.clone().applyMatrix4(entry.group.matrixWorld);
+      const d = world.distanceTo(point);
+      if (d > radius) continue;
+      const t = 1 - d / radius;
+      const fall = t * t * (3 - 2 * t);
+      let disp = new THREE.Vector3();
+      const brush = state.brush;
+      if (s.kind === "grab" || brush === "grab") disp.copy(delta).multiplyScalar(fall);
+      else if (brush === "smooth") {
+        disp.subVectors(localPoint, v).multiplyScalar(fall * strength * 2);
+        const worldDisp = disp.clone().transformDirection(entry.group.matrixWorld);
+        disp.copy(worldDisp.multiplyScalar(disp.length() || fall * strength));
+      } else if (brush === "flatten") {
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, point);
+        const dist = plane.distanceToPoint(world);
+        disp.copy(normal).multiplyScalar(-dist * fall * state.brushStrength);
+      } else if (brush === "pinch" || brush === "crease") {
+        disp.subVectors(point, world);
+        disp.y *= brush === "crease" ? 0.2 : 1;
+        disp.multiplyScalar(fall * strength * 4);
+        if (brush === "crease") disp.addScaledVector(normal, -fall * strength * 2);
+      } else if (brush === "inflate") disp.copy(normal).multiplyScalar(fall * strength * 2);
+      else disp.copy(normal).multiplyScalar(fall * strength * (brush === "clay" ? 1.4 : 1));
+      world.add(disp);
+      const back = world.applyMatrix4(entry.group.matrixWorld.clone().invert());
+      positions[i * 3] = back.x;
+      positions[i * 3 + 1] = back.y;
+      positions[i * 3 + 2] = back.z;
+      if (partners) {
+        const p = partners[i];
+        if (p >= 0 && p !== i) {
+          positions[p * 3] = -back.x;
+          positions[p * 3 + 1] = back.y;
+          positions[p * 3 + 2] = back.z;
+        }
+      }
+    }
+    s.last = point;
+    state.writeMesh(mesh);
+    void ev;
+  }
+
+  function onPointerUp(ev: PointerEvent) {
+    if (navDrag && ev.pointerId === activePointer) {
+      navDrag = null;
+      orbit.enabled = true;
+      if (moved) {
+        activePointer = -1;
+        dirty = true;
+        return;
+      }
+    }
+    if (ev.button === 2) return;
+    const state = useLumen.getState();
+    if (region && ev.pointerId === activePointer) {
+      const done = region;
+      const dragged = moved;
+      region = null;
+      hideRegion();
+      if (dragged) finishRegion(done, ev.shiftKey);
+      stroke = null;
+      activePointer = -1;
+      orbit.enabled = true;
+      dirty = true;
+      if (dragged) return;
+    }
+    if (ev.pointerId === activePointer && !moved && !transform.dragging) {
+      const hit = pick(ev);
+      if (!hit) {
+        if (!ev.shiftKey && state.mode === "object") state.selectOnly(null);
+      } else if (state.mode === "edit" && state.tool === "loopcut") {
+        const fi = faceOf(hit);
+        const obj = state.doc.objects.find((o) => o.id === state.activeId);
+        const mesh = obj?.geometryId ? state.doc.geometries[obj.geometryId].mesh : null;
+        if (mesh && fi >= 0 && mesh.faces[fi]?.length === 4) {
+          const face = mesh.faces[fi];
+          let corner = 0;
+          let best = Infinity;
+          for (let i = 0; i < 4; i++) {
+            const a = face[i];
+            const b = face[(i + 1) % 4];
+            const mid = faceCentroid(mesh, [a, b]);
+            const p = new THREE.Vector3(...mid).applyMatrix4((hit.object as THREE.Object3D).matrixWorld);
+            const d = p.distanceToSquared(hit.point);
+            if (d < best) { best = d; corner = i; }
+          }
+          state.applyLoopCut(fi, corner);
+        } else state.setStatus("Loop cut needs a quad. Click an edge on a four-sided face.");
+      } else if (state.mode === "edit" && state.tool === "knife") {
+        if (!knifePoint) {
+          knifePoint = [hit.point.x, hit.point.y, hit.point.z];
+          state.setStatus("Knife: click a second point to cut. Esc cancels.");
+        } else {
+          const a = new THREE.Vector3(...knifePoint);
+          const b = hit.point.clone();
+          const view = new THREE.Vector3();
+          camera.getWorldDirection(view);
+          const normal = new THREE.Vector3().crossVectors(b.clone().sub(a), view).normalize();
+          state.applyKnife([a.x, a.y, a.z], [normal.x, normal.y, normal.z]);
+          knifePoint = null;
+        }
+      } else if (state.mode === "edit" && state.tool === "bevel") {
+        selectFromHit(hit, ev.shiftKey);
+        state.applyBevel(0.1);
+      } else if (state.mode === "edit" && state.tool === "merge") {
+        selectFromHit(hit, true);
+      } else if (!stroke) {
+        selectFromHit(hit, ev.shiftKey);
+      }
+    }
+    if (ev.pointerId === activePointer && !moved && ev.altKey && !pick(ev)) {
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+      const point = new THREE.Vector3();
+      if (raycaster.ray.intersectPlane(plane, point)) state.placeCursor([point.x, point.y, point.z]);
+    }
+    stroke = null;
+    activePointer = -1;
+    orbit.enabled = true;
+    dirty = true;
+  }
+
+  canvas.addEventListener("pointerdown", onPointerDown, true);
+  canvas.addEventListener("pointermove", onPointerMove, true);
+  canvas.addEventListener("pointerup", onPointerUp, true);
+  canvas.addEventListener("contextmenu", (ev) => {
+    ev.preventDefault();
+    const state = useLumen.getState();
+    state.patchUi({ menu: { x: ev.clientX, y: ev.clientY, kind: "view" } });
+  });
+  window.addEventListener("keydown", (ev) => {
+    const tag = (ev.target as HTMLElement | null)?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if (ev.key === "Escape") knifePoint = null;
+    const big = ev.shiftKey ? 28 : 16;
+    if (ev.key === "ArrowLeft") { ev.preventDefault(); nudgeView(-big, 0, "orbit"); }
+    if (ev.key === "ArrowRight") { ev.preventDefault(); nudgeView(big, 0, "orbit"); }
+    if (ev.key === "ArrowUp") { ev.preventDefault(); nudgeView(0, -big, ev.shiftKey ? "pan" : "orbit"); }
+    if (ev.key === "ArrowDown") { ev.preventDefault(); nudgeView(0, big, ev.shiftKey ? "pan" : "orbit"); }
+  });
+
+  orbit.addEventListener("change", () => {
+    dirty = true;
+  });
+  orbit.addEventListener("start", () => {
+    const next = 1;
+    if (next !== liveRatio) {
+      liveRatio = next;
+      renderer.setPixelRatio(next);
+      resize();
+    }
+    useLumen.getState().patchUi({ tutorialStep: Math.max(useLumen.getState().tutorialStep, 1) });
+  });
+  orbit.addEventListener("end", () => {
+    const next = Math.min(window.devicePixelRatio || 1, 1.25);
+    if (next !== liveRatio) {
+      liveRatio = next;
+      renderer.setPixelRatio(next);
+      resize();
+    }
+    dirty = true;
+  });
+
+  canvas.addEventListener("webglcontextlost", (ev) => {
+    ev.preventDefault();
+    useLumen.getState().setError("Graphics context was lost. If the view stays blank, reload the page — your autosave is kept.");
+  });
+  canvas.addEventListener("webglcontextrestored", () => {
+    for (const entry of entries.values()) entry.pickRev = "";
+    dirty = true;
+    useLumen.getState().setStatus("Graphics context restored.");
+  });
+
+  const unsub = useLumen.subscribe(() => sync());
+  sync();
+
+  let acc = 0;
+  renderer.setAnimationLoop((time) => {
+    if (disposed) return;
+    const state = useLumen.getState();
+    const now = time;
+    if (state.playing) {
+      acc += 1 / 60;
+      const step = 1 / Math.max(1, state.doc.settings.fps);
+      if (acc >= step) {
+        acc = 0;
+        let frame = state.frame + 1;
+        if (frame > state.doc.settings.frameEnd) {
+          if (state.loopAnim) frame = state.doc.settings.frameStart;
+          else {
+            frame = state.doc.settings.frameEnd;
+            state.patchUi({ playing: false });
+          }
+        }
+        state.setFrame(frame);
+      }
+    }
+    const moved = orbit.update();
+    if (!dirty && !moved) return;
+    frames++;
+    if (now - lastFps > 500) {
+      fps = Math.round((frames * 1000) / (now - lastFps));
+      frames = 0;
+      lastFps = now;
+      onStats({ fps, triangles: renderer.info.render.triangles, calls: renderer.info.render.calls });
+    }
+    if (state.shading === "rendered") composer.render();
+    else renderer.render(scene, camera);
+    dirty = false;
+  });
+
+  function frameSelection() {
+    const box = new THREE.Box3();
+    const state = useLumen.getState();
+    const ids = state.selectedIds.length ? state.selectedIds : [...entries.keys()];
+    for (const id of ids) {
+      const entry = entries.get(id);
+      if (entry?.mesh.visible) box.expandByObject(entry.mesh);
+    }
+    if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(2, 2, 2));
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const dir = camera.position.clone().sub(orbit.target).normalize();
+    if (!Number.isFinite(dir.x)) dir.set(1, 0.6, 1).normalize();
+    const radius = Math.max(size.x, size.y, size.z, 0.5);
+    if (camera === ortho) {
+      const viewH = (ortho.top - ortho.bottom) / Math.max(0.001, ortho.zoom);
+      ortho.zoom = THREE.MathUtils.clamp(viewH / (radius * 1.4), 0.05, 40);
+      ortho.updateProjectionMatrix();
+      camera.position.copy(center.clone().add(dir.multiplyScalar(Math.max(radius * 2, 4))));
+    } else {
+      const dist = radius / (2 * Math.tan((persp.fov * Math.PI) / 360)) * 1.35;
+      camera.position.copy(center.clone().add(dir.multiplyScalar(Math.max(dist, 1.2))));
+    }
+    orbit.target.copy(center);
+    orbit.update();
+    dirty = true;
+  }
+
+  async function capturePNG(scale = 1) {
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(2, Math.floor(rect.width * scale));
+    const h = Math.max(2, Math.floor(rect.height * scale));
+    const target = new THREE.WebGLRenderTarget(w, h, { colorSpace: THREE.SRGBColorSpace });
+    const prev = renderer.getRenderTarget();
+    const aspect = persp.aspect;
+    if (camera === persp) {
+      persp.aspect = w / h;
+      persp.updateProjectionMatrix();
+    }
+    renderer.setRenderTarget(target);
+    renderer.render(scene, camera);
+    const buf = new Uint8Array(w * h * 4);
+    renderer.readRenderTargetPixels(target, 0, 0, w, h, buf);
+    renderer.setRenderTarget(prev);
+    if (camera === persp) {
+      persp.aspect = aspect;
+      persp.updateProjectionMatrix();
+    }
+    target.dispose();
+    const out = document.createElement("canvas");
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext("2d");
+    if (!ctx) return;
+    const img = ctx.createImageData(w, h);
+    for (let y = 0; y < h; y++) {
+      const src = (h - 1 - y) * w * 4;
+      img.data.set(buf.subarray(src, src + w * 4), y * w * 4);
+    }
+    ctx.putImageData(img, 0, 0);
+    const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/png"));
+    if (!blob) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "lumen-render.png";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    dirty = true;
+  }
+
+  function lookThroughActive() {
+    const state = useLumen.getState();
+    const cam = state.doc.objects.find((o) => o.id === state.activeId && o.kind === "camera")
+      ?? state.doc.objects.find((o) => o.kind === "camera");
+    if (!cam) return;
+    viewObjectId = cam.id;
+    if (orthoOn) {
+      applyCameraMode(false);
+      state.patchUi({ ortho: false });
+    }
+    camera.position.set(...cam.position);
+    camera.lookAt(orbit.target);
+    const euler = new THREE.Euler(...cam.rotation);
+    camera.quaternion.setFromEuler(euler);
+    if (camera === persp) {
+      persp.fov = cam.fov ?? 42;
+      persp.updateProjectionMatrix();
+    }
+    const dir = new THREE.Vector3();
+    camera.getWorldDirection(dir);
+    orbit.target.copy(camera.position.clone().add(dir.multiplyScalar(4)));
+    dirty = true;
+    state.setStatus("Looking through the camera. Drag with the middle mouse to adjust, then save the view if you want.");
+  }
+
+  function setView(axis: "front" | "back" | "left" | "right" | "top" | "bottom") {
+    const dist = Math.max(3, camera.position.distanceTo(orbit.target));
+    const dir: Record<typeof axis, [number, number, number]> = {
+      front: [0, -0.15, 1],
+      back: [0, -0.15, -1],
+      left: [-1, -0.15, 0],
+      right: [1, -0.15, 0],
+      top: [0, 1, 0.001],
+      bottom: [0, -1, 0.001],
+    };
+    const d = dir[axis];
+    const n = new THREE.Vector3(...d).normalize();
+    camera.up.set(0, 1, 0);
+    camera.position.copy(orbit.target.clone().add(n.multiplyScalar(dist)));
+    camera.lookAt(orbit.target);
+    if (camera === ortho) fitOrtho();
+    orbit.update();
+    dirty = true;
+    useLumen.getState().setStatus(`${axis[0].toUpperCase()}${axis.slice(1)} view.`);
+  }
+
+  return {
+    resize,
+    frameSelection,
+    capturePNG,
+    lookThroughActive,
+    setView,
+    dispose() {
+      disposed = true;
+      unsub();
+      ro.disconnect();
+      renderer.setAnimationLoop(null);
+      renderer.dispose();
+      marquee.remove();
+      lassoSvg.remove();
+      pmrem.dispose();
+      env.dispose();
+      composer.dispose();
+      for (const entry of entries.values()) disposeEntry(entry);
+      for (const mat of materials.values()) mat.dispose();
+      for (const tex of textures.values()) tex.dispose();
+      transform.dispose();
+      orbit.dispose();
+    },
+    get viewObjectId() { return viewObjectId; },
+  };
+}

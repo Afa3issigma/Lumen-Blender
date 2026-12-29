@@ -1,0 +1,177 @@
+import type { PolyMesh } from "./mesh";
+
+export type Vec3 = [number, number, number];
+
+export type Mode = "object" | "edit" | "sculpt" | "material";
+export type Tool = "select" | "move" | "rotate" | "scale" | "extrude" | "inset" | "bevel" | "loopcut" | "knife" | "merge";
+export type Elem = "vert" | "edge" | "face";
+export type Shading = "wire" | "solid" | "material" | "rendered";
+export type Pivot = "median" | "bbox" | "cursor" | "individual";
+export type Brush = "draw" | "smooth" | "grab" | "inflate" | "flatten" | "crease" | "pinch" | "clay";
+export type Interp = "linear" | "constant" | "smooth";
+export type Workspace = "layout" | "modeling" | "sculpting" | "uv" | "shading" | "animation" | "rendering";
+export type SelectMode = "click" | "box" | "lasso";
+export type ViewAxis = "front" | "back" | "left" | "right" | "top" | "bottom";
+
+export type ModifierType =
+  | "subsurf"
+  | "mirror"
+  | "array"
+  | "bevel"
+  | "solidify"
+  | "boolean"
+  | "decimate"
+  | "displace"
+  | "smooth"
+  | "triangulate"
+  | "deform";
+
+export type Modifier = {
+  id: string;
+  type: ModifierType;
+  enabled: boolean;
+  name: string;
+  levels?: number;
+  axis?: "x" | "y" | "z";
+  count?: number;
+  offset?: Vec3;
+  amount?: number;
+  thickness?: number;
+  targetId?: string;
+  operation?: "union" | "difference" | "intersection";
+  ratio?: number;
+  strength?: number;
+  scale?: number;
+  deform?: "bend" | "twist" | "taper";
+  angle?: number;
+  iterations?: number;
+};
+
+export type Keyframe = {
+  frame: number;
+  position?: Vec3;
+  rotation?: Vec3;
+  scale?: Vec3;
+  boneId?: string;
+  boneRotation?: Vec3;
+};
+
+export type Bone = {
+  id: string;
+  name: string;
+  parentId: string | null;
+  head: Vec3;
+  tail: Vec3;
+  rotation: Vec3;
+};
+
+export type MaterialNode = {
+  id: string;
+  type: "output" | "color" | "value" | "noise" | "checker" | "mix";
+  x: number;
+  y: number;
+  color?: string;
+  colorA?: string;
+  colorB?: string;
+  value?: number;
+  scale?: number;
+  factor?: number;
+  roughness?: number;
+  metalness?: number;
+  emission?: string;
+};
+
+export type NodeLink = { id: string; from: string; to: string; input: "color" | "factor" | "roughness" | "metalness" | "emission" };
+
+export type MaterialAsset = {
+  id: string;
+  name: string;
+  color: string;
+  roughness: number;
+  metalness: number;
+  opacity: number;
+  transmission: number;
+  emission: string;
+  emissionIntensity: number;
+  mapUrl?: string | null;
+  normalUrl?: string | null;
+  useNodes: boolean;
+  nodes: MaterialNode[];
+  links: NodeLink[];
+};
+
+export type PrimitiveSpec = {
+  type: "cube" | "sphere" | "cylinder" | "cone" | "plane" | "torus" | "capsule" | "rounded";
+  width: number;
+  height: number;
+  depth: number;
+  radius: number;
+  tube: number;
+  segments: number;
+  rings: number;
+};
+
+export type SceneObject = {
+  id: string;
+  name: string;
+  kind: "mesh" | "light" | "camera" | "empty" | "armature";
+  light?: "directional" | "point" | "spot" | "ambient" | "area";
+  parentId: string | null;
+  position: Vec3;
+  rotation: Vec3;
+  scale: Vec3;
+  visible: boolean;
+  locked: boolean;
+  geometryId?: string;
+  materialId?: string;
+  modifiers: Modifier[];
+  smooth: boolean;
+  keyframes: Keyframe[];
+  primitive?: PrimitiveSpec | null;
+  lightIntensity?: number;
+  lightColor?: string;
+  lightDistance?: number;
+  lightAngle?: number;
+  lightDecay?: number;
+  fov?: number;
+  focus?: number;
+  aperture?: number;
+  bones?: Bone[];
+  armatureId?: string | null;
+  skin?: { boneId: string; weight: number }[][] | null;
+};
+
+export type GeoAsset = { mesh: PolyMesh; rev: number };
+
+export type DocSettings = {
+  fps: number;
+  frameStart: number;
+  frameEnd: number;
+  interp: Interp;
+};
+
+export type Doc = {
+  objects: SceneObject[];
+  geometries: Record<string, GeoAsset>;
+  materials: MaterialAsset[];
+  cursor: Vec3;
+  settings: DocSettings;
+};
+
+export function uid(prefix = "id"): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-4)}`;
+}
+
+export const MODIFIER_LABEL: Record<ModifierType, string> = {
+  subsurf: "Subdivision Surface",
+  mirror: "Mirror",
+  array: "Array",
+  bevel: "Bevel",
+  solidify: "Solidify",
+  boolean: "Boolean",
+  decimate: "Decimate",
+  displace: "Displace",
+  smooth: "Smooth",
+  triangulate: "Triangulate",
+  deform: "Simple Deform",
+};

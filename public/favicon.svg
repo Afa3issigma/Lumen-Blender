@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Lumen">
+  <rect width="32" height="32" rx="7" fill="#12121a"/>
+  <path d="M16 4.5 27 11 16 17.5 5 11Z" fill="#8b6cff"/>
+  <path d="M16 17.5 27 11v10L16 27.5Z" fill="#d7b59a"/>
+  <path d="M16 17.5 5 11v10l11 6.5Z" fill="#5c45c4"/>
+</svg>
