@@ -423,7 +423,7 @@ export function bevelAll(mesh: PolyMesh, distance: number): PolyMesh {
   return matchOrientation(mesh, weld(built, 1e-5));
 }
 
-export function loopCut(mesh: PolyMesh, faceIndex: number, corner: number): { mesh: PolyMesh; error?: string } {
+export function loopCut(mesh: PolyMesh, faceIndex: number, corner: number, ratio = 0.5): { mesh: PolyMesh; error?: string } {
   if (!mesh.faces[faceIndex] || mesh.faces[faceIndex].length !== 4) {
     return { mesh: cloneMesh(mesh), error: "Loop cut needs a quad. Pick an edge on a four-sided face (cubes work; triangles do not)." };
   }
@@ -434,7 +434,7 @@ export function loopCut(mesh: PolyMesh, faceIndex: number, corner: number): { me
     const key = edgeKey(a, b);
     const found = splits.get(key);
     if (found !== undefined) return found;
-    const p = lerp(v3({ pos, faces }, a), v3({ pos, faces }, b), 0.5);
+    const p = lerp(v3({ pos, faces }, a), v3({ pos, faces }, b), ratio);
     const id = addV(pos, p);
     splits.set(key, id);
     return id;
@@ -473,6 +473,7 @@ export function loopCut(mesh: PolyMesh, faceIndex: number, corner: number): { me
     c = nextCorner;
   }
   if (crossed.length === 0) return { mesh: cloneMesh(mesh), error: "Could not find a loop from that edge." };
+  const loops = mesh.uvs?.slice();
   const extras: number[][] = [];
   for (const hit of crossed) {
     const f = faces[hit.fi];
@@ -482,11 +483,19 @@ export function loopCut(mesh: PolyMesh, faceIndex: number, corner: number): { me
     const v2 = f[(i0 + 2) % 4];
     const v3 = f[(i0 + 3) % 4];
     const m0 = mid(v0, v1);
-    const m1 = mid(v2, v3);
+    const m1 = mid(v3, v2);
+    const uv = mesh.uvs?.[hit.fi];
+    if (uv && loops) {
+      const [a,b,c,d] = [0,1,2,3].map(j=>uv[(i0+j)%4]);
+      const mix = (x:number[],y:number[])=>x.map((v,i)=>v+(y[i]-v)*ratio);
+      const ab=mix(a,b), dc=mix(d,c);
+      loops[hit.fi]=[a,ab,dc,d];
+      loops.push([ab,b,c,dc]);
+    }
     faces[hit.fi] = [v0, m0, m1, v3];
     extras.push([m0, v1, v2, m1]);
   }
-  return { mesh: { pos, faces: faces.concat(extras) } };
+  return { mesh: { pos, faces: faces.concat(extras), uvs:loops } };
 }
 
 export function cutPlane(mesh: PolyMesh, point: Vec3, normal: Vec3): PolyMesh {

@@ -1,5 +1,7 @@
+import {History, Inspector} from "./ProjectTools";
+import {serializeDoc} from "./io";
 import { version } from "../../package.json";
-import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   Axis3d,
@@ -137,6 +139,7 @@ function hint(s: { mode: Mode; tool: string; elem: Elem; selectMode: SelectMode;
   return "Choose a tool on the left. The status bar explains the last action.";
 }
 
+const Automate = lazy(() => import("./Automate"));
 export function ModelerApp() {
   const s = useLumen(
     useShallow((st) => {
@@ -166,21 +169,28 @@ export function ModelerApp() {
   useEffect(() => installDrop(), []);
 
   useEffect(() => {
+    document.title = "Lumen v" + version;
     let stop = false;
+    let pending = true;
+    const crashed = localStorage.getItem("lumen.session") === "dirty";
     idbGet<string>("autosave")
       .then((saved) => {
+        pending = false;
         if (stop || !saved) return;
-        if (localStorage.getItem("lumen.session") === "dirty") {
-          setRecoverDoc(saved);
+        if (crashed) {
+          const data = JSON.parse(saved);
+          setRecoverDoc(data.format ? saved : serializeDoc(data));
           useLumen.getState().patchUi({ modal: "recover" });
         }
       })
-      .catch(() => void 0);
+      .catch(() => useLumen.getState().setError("Could not read autosave. Download your project to keep a backup."));
     localStorage.setItem("lumen.session", "dirty");
     const leave = () => localStorage.setItem("lumen.session", "clean");
     window.addEventListener("beforeunload", leave);
     const timer = window.setInterval(() => {
-      idbSet("autosave", JSON.stringify(useLumen.getState().doc)).catch(() => void 0);
+      const current = useLumen.getState();
+      if (pending || current.modal === "recover") return;
+      idbSet("autosave", serializeDoc(current.doc)).catch(() => current.setError("Autosave failed. Download your project."));
     }, 12_000);
     return () => {
       stop = true;
@@ -193,6 +203,7 @@ export function ModelerApp() {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       const tag = el?.tagName;
+      if (useLumen.getState().modal === "automate") return;
       if (tag === "INPUT" || tag === "TEXTAREA" || el?.isContentEditable) return;
       const st = useLumen.getState();
       const key = e.key.toLowerCase();
@@ -277,6 +288,9 @@ export function ModelerApp() {
             <MenuItem label="New scene" onClick={() => { closeMenu(); if (window.confirm("Start a new scene? The last autosave is still available if this session closes uncleanly.")) s.newScene(); }} />
             <MenuItem label="Save project" onClick={() => { closeMenu(); saveProject(s.doc); }} />
             <MenuItem label="Export…" onClick={() => { closeMenu(); s.patchUi({ modal: "export" }); }} />
+            <MenuItem label="Project history…" onClick={() => { closeMenu(); s.patchUi({modal:"library"}); }} />
+            <MenuItem label="Inspect scene…" onClick={() => { closeMenu(); s.patchUi({modal:"inspect"}); }} />
+            <MenuItem label="Automate…" onClick={() => { closeMenu(); s.patchUi({modal:"automate"}); }} />
             <MenuItem label="Shortcuts" onClick={() => { closeMenu(); s.patchUi({ modal: "shortcuts" }); }} />
           </BarMenuButton>
           <BarMenuButton id="edit" label="Edit" open={menuOpen} onToggle={toggleMenu}>
@@ -303,6 +317,8 @@ export function ModelerApp() {
               <MenuItem key={axis} label={axis[0].toUpperCase() + axis.slice(1)} onClick={() => { closeMenu(); viewRef.current?.setView(axis); }} />
             ))}
             <MenuItem label={s.ortho ? "Perspective" : "Orthographic"} onClick={() => { closeMenu(); s.patchUi({ ortho: !s.ortho }); }} />
+            <MenuItem label="Fullscreen viewport" onClick={() => {closeMenu(); document.querySelector(".lm-stage")?.requestFullscreen?.().catch(()=>s.setError("Fullscreen unavailable."));}} />
+            <MenuItem label={s.isolated ? "Exit isolation" : "Isolate selection"} onClick={()=>{closeMenu(); if(s.isolated || s.selectedIds.length) s.patchUi({isolated:s.isolated ? null : [...s.selectedIds]}); else s.setError("Select objects first.");}}/>
             <MenuItem label="Frame selection" onClick={() => { closeMenu(); viewRef.current?.frameSelection(); }} />
             {SHADINGS.map((mode) => (
               <MenuItem key={mode} label={mode[0].toUpperCase() + mode.slice(1)} onClick={() => { closeMenu(); s.patchUi({ shading: mode }); }} />
@@ -429,6 +445,7 @@ export function ModelerApp() {
       </div>
       <footer className="lm-status">
         <span>{s.status}</span>
+        <span>{useMemo(()=>s.doc.objects.reduce((n,o)=>n+(o.visible && o.geometryId && (!s.isolated || s.isolated.includes(o.id)) ? (s.doc.geometries[o.geometryId]?.mesh.pos.length ?? 0)/3 : 0),0),[s.doc,s.revision,s.isolated]).toLocaleString()} base verts</span>
         <span ref={statsRef}>—</span>
       </footer>
       {s.toast && <div className="lm-toast" onClick={s.dismissToast}>{s.toast}</div>}
@@ -477,6 +494,9 @@ export function ModelerApp() {
           </div>
         </div>
       )}
+      {s.modal === "library" && <div className="lm-overlay"><History capture={()=>viewRef.current?.snapshotCanvas()} close={()=>s.patchUi({modal:null})}/></div>}
+      {s.modal === "inspect" && <div className="lm-overlay"><Inspector close={()=>s.patchUi({modal:null})}/></div>}
+      {s.modal === "automate" && <Suspense fallback={<div className="lm-overlay">Loading editor…</div>}><Automate close={()=>s.patchUi({modal:null})}/></Suspense>}
       {s.modal === "add" && <AddDialog onClose={() => s.patchUi({ modal: null })} />}
       {s.modal === "export" && <ExportDialog view={viewRef} onClose={() => s.patchUi({ modal: null })} />}
       {s.modal === "shortcuts" && <ShortcutDialog onClose={() => s.patchUi({ modal: null })} />}
@@ -557,18 +577,27 @@ function Fold({ title, children }: { title: string; children: ReactNode }) {
 function Outliner() {
   const s = useLumen();
   return (
+    <>
+    <Fold title="Viewport">
+          <label className="lm-row">Grid spacing <select className="lm-field" value={s.gridSize} onChange={e=>s.patchUi({gridSize:Number(e.target.value)})}>{[0.01,0.05,0.1,0.25,0.5,1,2,5,10].map(n=><option key={n}>{n}</option>)}</select></label>
+          <label className="lm-row"><input type="checkbox" checked={s.showGrid} onChange={()=>s.patchUi({showGrid:!s.showGrid})}/> Show grid</label>
+          <label className="lm-row">Exposure <input type="range" min="0.1" max="4" step="0.05" value={s.exposure} onChange={e=>s.patchUi({exposure:Number(e.target.value)})}/>{s.exposure.toFixed(2)}</label>
+    </Fold>
     <Fold title="Outliner">
+      <div className="lm-muted" onDragOver={e=>e.preventDefault()} onDrop={e=>{const id=e.dataTransfer.getData("application/lumen-id");if(id)s.setParent(id,null);}}>Drop here to unparent · transforms stay local</div>
       {s.doc.objects.map((o) => (
-        <div key={o.id} className={`lm-row ${s.activeId === o.id ? "on" : ""}`}>
+        <div key={o.id} draggable onDragStart={e=>e.dataTransfer.setData("application/lumen-id",o.id)}
+          onDragOver={e=>e.preventDefault()} onDrop={e=>{const id=e.dataTransfer.getData("application/lumen-id");if(id)s.setParent(id,o.id);}}
+          className={`lm-row ${s.activeId === o.id ? "on" : ""}`}>
           <button type="button" style={{ flex: 1, textAlign: "left" }} onClick={() => s.selectOnly(o.id)}>
-            {o.name} <span className="lm-muted">{o.kind}</span>
+            {o.name} <span className="lm-muted">{o.kind}{o.parentId && " · child of "+s.doc.objects.find(p=>p.id===o.parentId)?.name}</span>
           </button>
           <button type="button" title="Visibility" onClick={() => s.setVisible(o.id, !o.visible)}>
             {o.visible ? <Eye size={14} /> : <EyeOff size={14} />}
           </button>
         </div>
       ))}
-    </Fold>
+    </Fold></>
   );
 }
 
@@ -622,9 +651,15 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
           <input className="lm-field" type="number" step="0.005" value={obj.aperture ?? 0} onChange={(e) => patchCamera(obj.id, { aperture: Number(e.target.value) })} />
         </Fold>
       )}
+      {obj.kind === "mesh" && s.doc.objects.some(o=>o.kind==="armature") && (
+        <Fold title="Skinning">
+          <p className="lm-muted">Auto-weight in local space. Align the mesh and rig origins before binding.</p>
+          {s.doc.objects.filter(o=>o.kind==="armature").map(o=><button key={o.id} className="lm-chip" onClick={()=>s.bindArmature(o.id)}>{obj.armatureId===o.id?"Rebind":"Bind"} to {o.name}</button>)}
+        </Fold>
+      )}
       {obj.kind === "armature" && (
         <Fold title="Bones">
-          <p className="lm-muted">Rotate a bone, then bind a mesh. Skinning is a simple distance weight, not a full rigging suite.</p>
+          <p className="lm-muted">Bind from mesh properties. Rotate bones here and use Keyframe to record the pose.</p>
           {obj.bones?.map((b) => (
             <div key={b.id}>
               <div className="lm-label">{b.name}</div>
@@ -639,7 +674,7 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
               </div>
             </div>
           ))}
-          <button type="button" className="lm-chip" onClick={s.bindArmature}>Bind selected mesh</button>
+
         </Fold>
       )}
       {s.mode === "edit" && (
@@ -665,6 +700,7 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
           </div>
           <label className="lm-row"><input type="checkbox" checked={s.proportional} onChange={(e) => s.patchUi({ proportional: e.target.checked })} /> Proportional edit</label>
           <label className="lm-row"><input type="checkbox" checked={s.symmetryX} onChange={(e) => s.patchUi({ symmetryX: e.target.checked })} /> X symmetry</label>
+          <label className="lm-row">Loop cut {Math.round(s.cutRatio*100)}% <input type="range" min="0.05" max="0.95" step="0.05" value={s.cutRatio} onChange={e=>s.patchUi({cutRatio:Number(e.target.value)})}/></label>
           <label className="lm-row"><input type="checkbox" checked={s.snapGrid} onChange={(e) => s.patchUi({ snapGrid: e.target.checked })} /> Grid snap</label>
           <label className="lm-row"><input type="checkbox" checked={s.snapVert} onChange={(e) => s.patchUi({ snapVert: e.target.checked })} /> Vertex snap</label>
         </Fold>
@@ -929,7 +965,7 @@ function LearnPanel() {
       <p>5. Select the object, press the keyframe button, move it, keyframe again, then play.</p>
       <p>Box and lasso are on the view header. The corner gizmo and numpad 1 / 3 / 7 set front, side, and top. Ortho is the Ortho button or numpad 5. Vertex snap is the Vert button.</p>
       <h3>Limits, stated plainly</h3>
-      <p className="lm-muted">This is not Blender. There is no .blend import. FBX is geometry-only and may drop skins. Booleans need closed, overlapping solids. Sculpting pushes existing vertices — subdivide first for more detail. The node editor is a small color / noise / mix graph, not Cycles. Area lights do not cast shadows. Bone export to glTF is transform keys, not a full skin. Ambient occlusion is vertex-based, not screen-space, and shows in Rendered view as darker creases. Bevel is the whole object, not one edge.</p>
+      <p className="lm-muted">This is not Blender. There is no .blend import. FBX is geometry-only and may drop skins. Booleans need closed, overlapping solids. Sculpting pushes existing vertices — subdivide first for more detail. The node editor is a small color / noise / mix graph, not Cycles. Area lights do not cast shadows. Save a .lumen project to keep rigs. Mesh exports bake the current static pose. Ambient occlusion is vertex-based, not screen-space, and shows in Rendered view as darker creases. Bevel is the whole object, not one edge.</p>
       <button type="button" className="lm-chip" onClick={() => s.patchUi({ modal: "shortcuts" })}><Keyboard size={14} /> Shortcuts</button>
       <label className="lm-row"><input type="checkbox" checked={s.blenderKeys} onChange={(e) => s.patchUi({ blenderKeys: e.target.checked })} /> Blender-like keys (G R S E Tab)</label>
       <label className="lm-row"><input type="checkbox" checked={s.showTopology} onChange={(e) => s.patchUi({ showTopology: e.target.checked })} /> Show ngon edges</label>
@@ -1066,13 +1102,17 @@ function Timeline({ onPlay }: { onPlay: () => void }) {
     <div className="lm-time" style={{ height: 150 }}>
       <div className="lm-time-bar">
         <button type="button" className="lm-iconbtn" onClick={onPlay}>{s.playing ? <Pause size={14} /> : <Play size={14} />}</button>
+        {obj?.clipName && <select className="lm-field" aria-label="Animation clip" value={obj.clipName} onChange={e=>s.switchClip(e.target.value)}>
+          {[obj.clipName,...(obj.otherClips??[]).map(c=>c.name)].map(name=><option key={name}>{name}</option>)}
+        </select>}
         <span className="lm-muted">{s.frame}</span>
         <input style={{ flex: 1 }} type="range" min={start} max={end} value={s.frame} onChange={(e) => s.setFrame(Number(e.target.value))} />
         <button type="button" className="lm-mini" onClick={s.addKeyframe}>Keyframe</button>
         <button type="button" className="lm-mini" onClick={() => s.deleteKeyframe()}>Delete key</button>
+        <select aria-label="Playback speed" className="lm-field" value={s.speed} onChange={e=>s.patchUi({speed:Number(e.target.value)})}>{[0.25,0.5,1,1.5,2,4].map(n=><option key={n} value={n}>{n}×</option>)}</select>
         <label className="lm-muted">fps</label>
         <input className="lm-field" style={{ width: 64 }} type="number" value={s.doc.settings.fps} onChange={(e) => {
-          s.doc.settings.fps = Number(e.target.value);
+          s.doc.settings.fps = Math.max(1, Math.min(240, Number(e.target.value)));
           useLumen.setState({ revision: s.revision + 1 });
         }} />
         <label className="lm-row"><input type="checkbox" checked={s.loopAnim} onChange={(e) => s.patchUi({ loopAnim: e.target.checked })} /> Loop</label>
@@ -1149,6 +1189,8 @@ function AddBtn({ icon, label, onClick }: { icon: ReactNode; label: string; onCl
 
 function ExportDialog({ view, onClose }: { view: RefObject<ViewportApi | null>; onClose: () => void }) {
   const s = useLumen();
+  const [transparent,setTransparent] = useState(false);
+  const [scale,setScale] = useState(2);
   const [onlySelected, setOnlySelected] = useState(false);
   const ids = onlySelected ? s.selectedIds : undefined;
   const count = s.doc.objects.filter(o => o.visible && o.kind === "mesh" && (!ids || ids.includes(o.id))).length;
@@ -1169,8 +1211,8 @@ function ExportDialog({ view, onClose }: { view: RefObject<ViewportApi | null>; 
         <p className="lm-muted">Save a .lumen project to keep the whole scene editable. PNG captures the viewport.</p>
         <label><input type="checkbox" checked={onlySelected} onChange={e => setOnlySelected(e.target.checked)} /> Selected meshes only</label>
         <p>{count} visible {count === 1 ? "mesh" : "meshes"} for 3D export</p>
-        <p className="lm-muted">Mesh exports bake modifiers and omit rigs, parenting, lights and cameras. GLB and glTF include basic materials, base and normal maps and object keys. Smooth easing becomes linear. Procedural nodes are omitted.</p>
-        <p className="lm-muted">OBJ, STL and PLY omit textures and animation. STL also drops UVs. OBJ has no companion MTL.</p>
+        <p className="lm-muted">Mesh exports bake modifiers and omit rigs, lights and cameras. GLB and glTF preserve parenting and include basic materials, base and normal maps and object keys. Smooth easing becomes linear. Procedural nodes are omitted.</p>
+        <p className="lm-muted">OBJ, STL and PLY flatten parenting and omit textures and animation. STL also drops UVs. OBJ has no companion MTL.</p>
         {failure && <p role="alert">{failure}</p>}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           <button type="button" className="lm-chip" onClick={() => saveProject(s.doc)}><Download size={14} /> Lumen project</button>
@@ -1179,7 +1221,11 @@ function ExportDialog({ view, onClose }: { view: RefObject<ViewportApi | null>; 
           <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportOBJ(s.doc, ids))}>OBJ</button>
           <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportSTL(s.doc, ids))}>STL</button>
           <button type="button" className="lm-chip" disabled={!count} onClick={() => run(() => exportPLY(s.doc, ids))}>PLY</button>
-          <button type="button" className="lm-chip" onClick={() => view.current?.capturePNG(2)}>PNG render</button>
+        </div>
+        <div className="lm-row">
+          <select className="lm-field" aria-label="PNG scale" value={scale} onChange={e=>setScale(Number(e.target.value))}>{[0.5,1,2,3,4].map(n=><option key={n} value={n}>{n}×</option>)}</select>
+          <label><input type="checkbox" checked={transparent} onChange={()=>setTransparent(!transparent)}/> Transparent</label>
+          <button type="button" className="lm-chip" onClick={() => run(()=>view.current?.capturePNG(scale,transparent))}>PNG render</button>
         </div>
       </div>
     </div>

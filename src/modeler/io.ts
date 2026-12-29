@@ -1,3 +1,4 @@
+import { ancestors } from "./hierarchy";
 import * as THREE from "three";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { OBJExporter } from "three/examples/jsm/exporters/OBJExporter.js";
@@ -67,11 +68,15 @@ export function parseProject(text: string): Doc {
   if (record?.format !== "lumen-project" || !record.doc) {
     throw new Error("This is not a Lumen project file. .blend files are not supported.");
   }
-  if (record.version !== undefined && record.version !== 1) throw Error("Unsupported Lumen project version. Open it with a compatible release.");
+  if (record.version !== undefined && record.version !== 1)
+    throw Error("Unsupported Lumen project version. Open it with a compatible release.");
   const doc = record.doc;
   if (!doc.objects || !doc.geometries || !doc.materials) {
     throw new Error("The project file is missing objects, shapes, or materials.");
   }
+  const byId = new Map(doc.objects.map((o) => [o.id, o]));
+  if (byId.size !== doc.objects.length) throw Error("Duplicate object identifiers.");
+  for (const obj of doc.objects) ancestors(obj, byId);
   for (const geo of Object.values(doc.geometries)) {
     const err = validateMesh(geo.mesh);
     if (err) throw new Error(err);
@@ -109,23 +114,35 @@ function materialFor(doc: Doc, obj: SceneObject): THREE.MeshStandardMaterial {
 
 const sources = new WeakMap<THREE.Object3D, SceneObject>();
 
-export function buildExportRoot(doc: Doc, selected?: string[]): THREE.Group {
-  const root = new THREE.Group();
+export function buildExportRoot(doc: Doc, selected?: string[]): THREE.Scene {
+  const root = new THREE.Scene();
   root.name = "Lumen";
   const cache = new Map<string, THREE.MeshStandardMaterial>();
+  const nodes = new Map<string, THREE.Object3D>();
+  const byId = new Map(doc.objects.map((o) => [o.id, o]));
   const filter = selected && new Set(selected);
   for (const obj of doc.objects) {
     if (!obj.visible || obj.kind !== "mesh" || (filter && !filter.has(obj.id))) continue;
-    if (![...obj.position, ...obj.rotation, ...obj.scale].every(Number.isFinite)) throw Error(obj.name + " has an invalid transform.");
+    const parents = ancestors(obj, byId);
+    if (parents.some((p) => !p.visible)) continue;
+    for (const p of parents) if (!nodes.has(p.id)) nodes.set(p.id, new THREE.Group());
+    if (![...obj.position, ...obj.rotation, ...obj.scale].every(Number.isFinite))
+      throw Error(obj.name + " has an invalid transform.");
     const mesh = evaluateMesh(obj, doc);
     if (obj.geometryId && doc.geometries[obj.geometryId]?.mesh.uvs && !mesh.uvs) {
-      throw Error(obj.name + " lost its UVs during modifier evaluation. Disable the modifier or apply it and unwrap again.");
+      throw Error(
+        obj.name + " lost its UVs during modifier evaluation. Disable the modifier or apply it and unwrap again.",
+      );
     }
     const geo = indexedGeometry(mesh, obj.smooth);
     const id = obj.materialId ?? doc.materials[0]?.id ?? "";
     const material = cache.get(id) ?? materialFor(doc, obj);
     cache.set(id, material);
     const threeMesh = new THREE.Mesh(geo, material);
+    nodes.set(obj.id, threeMesh);
+  }
+  for (const [id, threeMesh] of nodes) {
+    const obj = byId.get(id)!;
     threeMesh.userData = { ...obj.metadata, name: obj.name };
     sources.set(threeMesh, obj);
     threeMesh.name = obj.name;
@@ -133,7 +150,7 @@ export function buildExportRoot(doc: Doc, selected?: string[]): THREE.Group {
     threeMesh.rotation.set(...obj.rotation);
     threeMesh.scale.set(...obj.scale);
     threeMesh.updateMatrix();
-    root.add(threeMesh);
+    ((obj.parentId && nodes.get(obj.parentId)) || root).add(threeMesh);
   }
   if (!root.children.length) throw Error("No visible meshes to export.");
   root.updateMatrixWorld(true);
@@ -145,38 +162,68 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[])
   try {
     const loader = new THREE.TextureLoader();
     const seen = new Set<THREE.Material>();
-    const tracks: THREE.KeyframeTrack[] = [];
-    for (const child of root.children) {
+    const clips = new Map<string, THREE.KeyframeTrack[]>();
+    const children: THREE.Object3D[] = [];
+    root.traverse((node) => {
+      if (node !== root) children.push(node);
+    });
+    for (const child of children) {
       const material = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
       const obj = sources.get(child)!;
-      const src = doc.materials.find(m => m.id === obj.materialId) ?? doc.materials[0];
-      if (!seen.has(material)) {
+      const src = doc.materials.find((m) => m.id === obj.materialId) ?? doc.materials[0];
+      if (material && !seen.has(material)) {
         seen.add(material);
         for (const field of ["map", "normalMap"] as const) {
           const url = field === "map" ? src?.mapUrl : src?.normalUrl;
           if (!url) continue;
-          if (!url.startsWith("data:image/") && !url.startsWith("blob:")) throw Error("Reattach external textures before exporting.");
+          if (!url.startsWith("data:image/") && !url.startsWith("blob:"))
+            throw Error("Reattach external textures before exporting.");
           const tex = await loader.loadAsync(url);
           tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
           if (field === "map") tex.colorSpace = THREE.SRGBColorSpace;
           material[field] = tex;
         }
       }
-      for (const channel of ["position", "rotation", "scale"] as const) {
-        const keys = obj.keyframes.filter(k => !k.boneId && k[channel]).sort((a,b) => a.frame - b.frame);
-        if (!keys.length) continue;
-        if (!(doc.settings.fps > 0 && Number.isFinite(doc.settings.fps)) ||
-          keys.some((k,i) => !Number.isFinite(k.frame) || !k[channel]!.every(Number.isFinite) || (i && k.frame === keys[i-1].frame))) {
-          throw Error(obj.name + " has invalid keyframes or frame rate.");
+      for (const clip of [{ name: obj.clipName ?? "Timeline", keys: obj.keyframes }, ...(obj.otherClips ?? [])]) {
+        const tracks = clips.get(clip.name) ?? [];
+        clips.set(clip.name, tracks);
+        for (const channel of ["position", "rotation", "scale"] as const) {
+          const keys = clip.keys.filter((k) => !k.boneId && k[channel]).sort((a, b) => a.frame - b.frame);
+          if (!keys.length) continue;
+          if (
+            !(doc.settings.fps > 0 && Number.isFinite(doc.settings.fps)) ||
+            keys.some(
+              (k, i) =>
+                !Number.isFinite(k.frame) ||
+                !k[channel]!.every(Number.isFinite) ||
+                (i && k.frame === keys[i - 1].frame),
+            )
+          ) {
+            throw Error(obj.name + " has invalid keyframes or frame rate.");
+          }
+          const times = keys.map((k) => (k.frame - 1) / doc.settings.fps);
+          const mode = doc.settings.interp === "constant" ? THREE.InterpolateDiscrete : THREE.InterpolateLinear;
+          tracks.push(
+            channel === "rotation"
+              ? new THREE.QuaternionKeyframeTrack(
+                  child.uuid + ".quaternion",
+                  times,
+                  keys.flatMap((k) => new THREE.Quaternion().setFromEuler(new THREE.Euler(...k.rotation!)).toArray()),
+                  mode,
+                )
+              : new THREE.VectorKeyframeTrack(
+                  child.uuid + "." + channel,
+                  times,
+                  keys.flatMap((k) => k[channel]!),
+                  mode,
+                ),
+          );
         }
-        const times = keys.map(k => (k.frame - 1) / doc.settings.fps);
-        const mode = doc.settings.interp === "constant" ? THREE.InterpolateDiscrete : THREE.InterpolateLinear;
-        tracks.push(channel === "rotation"
-          ? new THREE.QuaternionKeyframeTrack(child.uuid + ".quaternion", times, keys.flatMap(k => new THREE.Quaternion().setFromEuler(new THREE.Euler(...k.rotation!)).toArray()), mode)
-          : new THREE.VectorKeyframeTrack(child.uuid + "." + channel, times, keys.flatMap(k => k[channel]!), mode));
       }
     }
-    const animations = tracks.length ? [new THREE.AnimationClip("Timeline", -1, tracks)] : [];
+    const animations = [...clips]
+      .filter(([, tracks]) => tracks.length)
+      .map(([name, tracks]) => new THREE.AnimationClip(name, -1, tracks));
     const exporter = new GLTFExporter();
     const data = await new Promise<ArrayBuffer | object>((resolve, reject) => {
       exporter.parse(root, resolve, reject, { binary, trs: true, animations });
@@ -227,49 +274,77 @@ function disposeRoot(root: THREE.Object3D) {
   });
 }
 
-export function objectsFromGroup(group: THREE.Object3D, fps = 24, animations: { name?: string; tracks?: { name: string; times: ArrayLike<number>; values: ArrayLike<number> }[] }[] = []): { objects: SceneObject[]; geometries: Doc["geometries"]; materials: Doc["materials"] } {
+export function objectsFromGroup(
+  group: THREE.Object3D,
+  fps = 24,
+  animations: {
+    name?: string;
+    tracks?: { name: string; times: ArrayLike<number>; values: ArrayLike<number> }[];
+  }[] = [],
+): { objects: SceneObject[]; geometries: Doc["geometries"]; materials: Doc["materials"] } {
   const geometries: Doc["geometries"] = {};
   const materials: Doc["materials"] = [];
   const objects: SceneObject[] = [];
   const matCache = new Map<string, string>();
+  const ids = new Map<THREE.Object3D, string>();
+  const required = new Set<THREE.Object3D>();
+  group.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    for (let p = child.parent; p && p !== group; p = p.parent) required.add(p);
+  });
+  const names = new Set<string>();
+  const clipNames = animations.map((clip, i) => {
+    const base = clip.name || "Clip " + (i + 1);
+    let name = base;
+    for (let n = 2; names.has(name); n++) name = base + " " + n;
+    names.add(name);
+    return name;
+  });
   group.updateMatrixWorld(true);
   group.traverse((child) => {
     const mesh = child as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    const geo = mesh.geometry as THREE.BufferGeometry;
-    const poly = geometryToPoly(geo);
-    const geoId = uid("geo");
-    geometries[geoId] = { mesh: poly, rev: 1 };
-    const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-    const color = (srcMat && "color" in srcMat && srcMat.color) ? `#${(srcMat.color as THREE.Color).getHexString()}` : "#d7b59a";
-    const key = srcMat?.uuid ?? mesh.uuid;
-    let matId = matCache.get(key);
-    if (!matId) {
-      const surface = srcMat as THREE.MeshStandardMaterial;
-      const mat = makeMaterial(srcMat?.name || "Imported", {
-        color,
-        mapUrl: embedImage(surface?.map),
-        normalUrl: embedImage(surface?.normalMap),
-        opacity: surface?.opacity ?? 1,
-        emission: surface?.emissive ? "#" + surface.emissive.getHexString() : "#000000",
-        emissionIntensity: surface?.emissiveIntensity ?? 0,
-        roughness: (srcMat && "roughness" in srcMat ? Number(srcMat.roughness) : 0.6),
-        metalness: (srcMat && "metalness" in srcMat ? Number(srcMat.metalness) : 0) || 0,
-      });
-      matId = mat.id;
-      matCache.set(key, matId);
-      materials.push(mat);
+    if (!mesh.isMesh && !required.has(child)) return;
+    const id = uid("obj");
+    ids.set(child, id);
+    let geoId: string | undefined;
+    let matId: string | undefined;
+    if (mesh.isMesh) {
+      const geo = mesh.geometry as THREE.BufferGeometry;
+      const poly = geometryToPoly(geo);
+      geoId = uid("geo");
+      geometries[geoId] = { mesh: poly, rev: 1 };
+      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const color =
+        srcMat && "color" in srcMat && srcMat.color ? `#${(srcMat.color as THREE.Color).getHexString()}` : "#d7b59a";
+      const key = srcMat?.uuid ?? mesh.uuid;
+      matId = matCache.get(key);
+      if (!matId) {
+        const surface = srcMat as THREE.MeshStandardMaterial;
+        const mat = makeMaterial(srcMat?.name || "Imported", {
+          color,
+          mapUrl: embedImage(surface?.map),
+          normalUrl: embedImage(surface?.normalMap),
+          opacity: surface?.opacity ?? 1,
+          emission: surface?.emissive ? "#" + surface.emissive.getHexString() : "#000000",
+          emissionIntensity: surface?.emissiveIntensity ?? 0,
+          roughness: srcMat && "roughness" in srcMat ? Number(srcMat.roughness) : 0.6,
+          metalness: (srcMat && "metalness" in srcMat ? Number(srcMat.metalness) : 0) || 0,
+        });
+        matId = mat.id;
+        matCache.set(key, matId);
+        materials.push(mat);
+      }
     }
-    const pos = mesh.getWorldPosition(new THREE.Vector3());
-    const quat = mesh.getWorldQuaternion(new THREE.Quaternion());
-    const scl = mesh.getWorldScale(new THREE.Vector3());
+    const pos = child.position,
+      quat = child.quaternion,
+      scl = child.scale;
     const euler = new THREE.Euler().setFromQuaternion(quat);
     const obj: SceneObject = {
-      id: uid("obj"),
+      id,
       name: typeof mesh.userData.name === "string" ? mesh.userData.name : mesh.name || "Imported",
       metadata: mesh.userData,
-      kind: "mesh",
-      parentId: null,
+      kind: mesh.isMesh ? "mesh" : "empty",
+      parentId: child.parent ? (ids.get(child.parent) ?? null) : null,
       position: [pos.x, pos.y, pos.z],
       rotation: [euler.x, euler.y, euler.z],
       scale: [scl.x, scl.y, scl.z],
@@ -282,21 +357,38 @@ export function objectsFromGroup(group: THREE.Object3D, fps = 24, animations: { 
       keyframes: [],
       primitive: null,
     };
-    const keys = keysFromAnimations(mesh.name || mesh.uuid, animations.slice(0, 1), fps);
-    if (keys.length) obj.keyframes = keys;
+    if (animations.length) {
+      const clips = animations.map((clip, i) => ({
+        name: clipNames[i],
+        keys: keysFromAnimations(mesh.name || mesh.uuid, [clip], fps),
+      }));
+      obj.clipName = clips[0].name;
+      obj.keyframes = clips[0].keys;
+      obj.otherClips = clips.slice(1);
+    }
     objects.push(obj);
   });
   if (objects.length === 0) throw new Error("No mesh data was found in that file.");
   return { objects, geometries, materials };
 }
 
-function keysFromAnimations(name: string, animations: { tracks?: { name: string; times: ArrayLike<number>; values: ArrayLike<number> }[] }[], fps: number): Keyframe[] {
+function keysFromAnimations(
+  name: string,
+  animations: { tracks?: { name: string; times: ArrayLike<number>; values: ArrayLike<number> }[] }[],
+  fps: number,
+): Keyframe[] {
   const keys = new Map<number, Keyframe>();
   for (const clip of animations) {
     for (const track of clip.tracks ?? []) {
       const node = track.name.slice(0, track.name.lastIndexOf("."));
       if (node !== name) continue;
-      const channel = track.name.includes("position") ? "position" : track.name.includes("quaternion") ? "rotation" : track.name.includes("scale") ? "scale" : null;
+      const channel = track.name.endsWith(".position")
+        ? "position"
+        : track.name.endsWith(".quaternion")
+          ? "rotation"
+          : track.name.endsWith(".scale")
+            ? "scale"
+            : null;
       if (!channel) continue;
       const width = channel === "rotation" ? 4 : 3;
       const stride = track.values.length / track.times.length;
@@ -310,7 +402,11 @@ function keysFromAnimations(name: string, animations: { tracks?: { name: string;
           const e = new THREE.Euler().setFromQuaternion(q);
           prev.rotation = [e.x, e.y, e.z];
         }
-        const vec: [number, number, number] = [track.values[o] ?? 0, track.values[o + 1] ?? 0, track.values[o + 2] ?? 0];
+        const vec: [number, number, number] = [
+          track.values[o] ?? 0,
+          track.values[o + 1] ?? 0,
+          track.values[o + 2] ?? 0,
+        ];
         if (channel === "position") prev.position = vec;
         if (channel === "scale") prev.scale = vec;
         keys.set(frame, prev);
@@ -326,7 +422,10 @@ async function fileToUrl(file: File): Promise<string> {
   return URL.createObjectURL(blob);
 }
 
-export async function importFile(file: File, fps = 24): Promise<{ objects: SceneObject[]; geometries: Doc["geometries"]; materials: Doc["materials"]; note: string }> {
+export async function importFile(
+  file: File,
+  fps = 24,
+): Promise<{ objects: SceneObject[]; geometries: Doc["geometries"]; materials: Doc["materials"]; note: string }> {
   const name = file.name.toLowerCase();
   if (name.endsWith(".json")) {
     const text = await file.text();
@@ -338,8 +437,11 @@ export async function importFile(file: File, fps = 24): Promise<{ objects: Scene
   try {
     if (name.endsWith(".glb") || name.endsWith(".gltf")) {
       const gltf = await new GLTFLoader().loadAsync(url);
-      const built = objectsFromGroup(gltf.scene, fps, gltf.animations as unknown as { tracks?: { name: string; times: ArrayLike<number>; values: ArrayLike<number> }[] }[]);
-      return { ...built, note: "Imported glTF. Flattened meshes. Only the first material per mesh, base and normal maps, and first clip mesh transforms are supported. Skins and parent animation omitted." };
+      const built = objectsFromGroup(gltf.scene, fps, gltf.animations);
+      return {
+        ...built,
+        note: "Imported glTF. Object hierarchy and transform clips imported. Skins and advanced maps omitted. One material per mesh.",
+      };
     }
     if (name.endsWith(".obj")) {
       const group = await new OBJLoader().loadAsync(url);

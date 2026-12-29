@@ -1,3 +1,5 @@
+import {objectMatrixElements} from "./evaluate";
+import {ancestors} from "./hierarchy";
 import { create } from "zustand";
 import * as THREE from "three";
 import { upsertKey } from "./anim";
@@ -88,10 +90,15 @@ export type LumenState = {
   frame: number;
   playing: boolean;
   loopAnim: boolean;
+  cutRatio: number;
+  speed: number;
+  exposure: number;
+  showGrid: boolean;
+  isolated: string[] | null;
   paletteOpen: boolean;
   menu: Menu | null;
   toast: string | null;
-  modal: null | "add" | "export" | "shortcuts" | "recover";
+  modal: null | "automate" | "library" | "inspect" | "add" | "export" | "shortcuts" | "recover";
   rightTab: RightTab;
   sideOpen: boolean;
   timelineOpen: boolean;
@@ -118,7 +125,7 @@ export type LumenState = {
   addCamera: () => void;
   addEmpty: () => void;
   addArmature: () => void;
-  bindArmature: () => void;
+  bindArmature: (armatureId:string) => void;
   deleteSelection: () => void;
   duplicate: (linked?: boolean) => void;
   joinSelected: () => void;
@@ -157,6 +164,7 @@ export type LumenState = {
   addKeyframe: () => void;
   deleteKeyframe: (frame?: number, boneId?: string) => void;
   setBoneRotation: (boneId: string, rotation: Vec3, transient?: boolean) => void;
+  switchClip: (name:string) => void;
   setFrame: (frame: number) => void;
   loadDoc: (doc: Doc, message?: string) => void;
   newScene: () => void;
@@ -354,7 +362,7 @@ export const useLumen = create<LumenState>((set, get) => {
     selFaces: [],
     frame: 1,
     playing: false,
-    loopAnim: true,
+    loopAnim: true, cutRatio:0.5, speed: 1, exposure: 1.05, showGrid: true, isolated: null,
     paletteOpen: false,
     menu: null,
     toast: null,
@@ -507,17 +515,16 @@ export const useLumen = create<LumenState>((set, get) => {
         set({ selectedIds: [obj.id], activeId: obj.id });
       }, "Added a two-bone armature. Select a mesh and choose Bind to skin it.");
     },
-    bindArmature: () => {
+    bindArmature: (armatureId) => {
       commit((doc) => {
         const meshObj = doc.objects.find((o) => o.id === get().activeId && o.kind === "mesh");
-        const arm = doc.objects.find((o) => o.kind === "armature" && (get().selectedIds.includes(o.id) || o.id !== meshObj?.id));
-        const armature = doc.objects.find((o) => o.kind === "armature" && o.bones && o.id !== meshObj?.id) ?? doc.objects.find((o) => o.kind === "armature");
+        const armature = doc.objects.find(o=>o.id===armatureId && o.kind==="armature");
         if (!meshObj?.geometryId || !armature?.bones) throw new Error("Select a mesh, and have an armature in the scene, then press Bind.");
         const asset = doc.geometries[meshObj.geometryId];
         meshObj.armatureId = armature.id;
         meshObj.skin = nearestBoneWeights(asset.mesh, armature.bones);
-        void arm;
-      }, "Bound the mesh to the nearest armature. Rotate bones in the outliner.");
+
+      }, "Bound mesh using nearest bone weights.");
     },
     deleteSelection: () => {
       const s = get();
@@ -535,6 +542,8 @@ export const useLumen = create<LumenState>((set, get) => {
         const drop = new Set(s.selectedIds);
         if (drop.size === 0 && s.activeId) drop.add(s.activeId);
         if (drop.size === 0) throw new Error("Nothing is selected.");
+        const hierarchy=new Map(doc.objects.map(o=>[o.id,o]));
+        for(const obj of doc.objects) if(ancestors(obj,hierarchy).some(o=>drop.has(o.id)) && !drop.has(obj.id)) throw Error("Select the children too or unparent them first.");
         doc.objects = doc.objects.filter((o) => !drop.has(o.id));
         const used = new Set(doc.objects.map((o) => o.geometryId).filter(Boolean) as string[]);
         for (const id of Object.keys(doc.geometries)) if (!used.has(id)) delete doc.geometries[id];
@@ -577,6 +586,8 @@ export const useLumen = create<LumenState>((set, get) => {
         const geoId = host.geometryId!;
         doc.geometries[geoId] = { mesh: guard(local), rev: doc.geometries[geoId].rev + 1 };
         const drop = new Set(ids.slice(1));
+        const hierarchy=new Map(doc.objects.map(o=>[o.id,o]));
+        for(const obj of doc.objects) if(ancestors(obj,hierarchy).some(o=>drop.has(o.id)) && !drop.has(obj.id)) throw Error("Select the children too or unparent them first.");
         doc.objects = doc.objects.filter((o) => !drop.has(o.id));
         host.primitive = null;
         set({ selectedIds: [host.id], activeId: host.id });
@@ -628,7 +639,7 @@ export const useLumen = create<LumenState>((set, get) => {
     applyLoopCut: (faceIndex, corner) => {
       let message = "Added a loop cut.";
       withMesh((mesh) => {
-        const res = loopCut(mesh, faceIndex, corner);
+        const res = loopCut(mesh, faceIndex, corner, get().cutRatio);
         if (res.error) throw new Error(res.error);
         return res.mesh;
       }, message);
@@ -753,6 +764,7 @@ export const useLumen = create<LumenState>((set, get) => {
       if (!obj) return;
       if (parentId === id) throw new Error("An object cannot be its own parent.");
       obj.parentId = parentId;
+      ancestors(obj,new Map(doc.objects.map(o=>[o.id,o])));
     }),
     updatePrimitive: (id, spec) => commit((doc) => {
       const obj = doc.objects.find((o) => o.id === id);
@@ -856,12 +868,13 @@ export const useLumen = create<LumenState>((set, get) => {
       const frame = Math.round(get().frame);
       const key: Keyframe = { frame, position: [...obj.position], rotation: [...obj.rotation], scale: [...obj.scale] };
       obj.keyframes = upsertKey(obj.keyframes, key);
+      for(const bone of obj.bones ?? []) obj.keyframes=upsertKey(obj.keyframes,{frame,boneId:bone.id,boneRotation:[...bone.rotation]});
     }, "Keyframe added for location, rotation, and scale."),
     deleteKeyframe: (frame, boneId) => commit((doc) => {
       const obj = doc.objects.find((o) => o.id === get().activeId);
       if (!obj) return;
       const f = frame ?? Math.round(get().frame);
-      obj.keyframes = obj.keyframes.filter((k) => !(k.frame === f && (k.boneId ?? "") === (boneId ?? "")));
+      obj.keyframes = obj.keyframes.filter(k => k.frame !== f || (boneId !== undefined && k.boneId !== boneId));
     }, "Deleted keyframe."),
     setBoneRotation: (boneId, rotation, transient = false) => {
       const apply = (doc: Doc) => {
@@ -877,10 +890,20 @@ export const useLumen = create<LumenState>((set, get) => {
       }
       commit(apply);
     },
+    switchClip: name => commit(doc=>{
+      for (const o of doc.objects) {
+        const clip=o.otherClips?.find(c=>c.name===name);
+        if (!clip) continue;
+        clip.name=o.clipName ?? "Timeline";
+        o.clipName=name;
+        [o.keyframes,clip.keys]=[clip.keys,o.keyframes];
+        for(const k of o.keyframes) doc.settings.frameEnd=Math.max(doc.settings.frameEnd,k.frame);
+      }
+    },"Switched animation clip."),
     setFrame: (frame) => set({ frame }),
     loadDoc: (doc, message) => set({
       doc,
-      past: [],
+      past: [], isolated: null, playing:false, frame:1, selVerts:[], selEdges:[], selFaces:[],
       future: [],
       revision: get().revision + 1,
       selectedIds: [],
@@ -890,7 +913,7 @@ export const useLumen = create<LumenState>((set, get) => {
     }),
     newScene: () => set({
       doc: defaultDoc(),
-      past: [],
+      past: [], isolated: null, playing:false, frame:1, selVerts:[], selEdges:[], selFaces:[],
       future: [],
       revision: get().revision + 1,
       selectedIds: [],
@@ -904,12 +927,7 @@ export const useLumen = create<LumenState>((set, get) => {
 });
 
 function matrixOf(obj: SceneObject): number[] {
-  const m = new THREE.Matrix4().compose(
-    new THREE.Vector3(obj.position[0], obj.position[1], obj.position[2]),
-    new THREE.Quaternion().setFromEuler(new THREE.Euler(obj.rotation[0], obj.rotation[1], obj.rotation[2], "XYZ")),
-    new THREE.Vector3(obj.scale[0], obj.scale[1], obj.scale[2]),
-  );
-  return m.elements.slice();
+  return objectMatrixElements(obj,useLumen.getState().doc);
 }
 
 function invertMatrix(e: number[]): number[] {

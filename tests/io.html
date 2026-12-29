@@ -23,6 +23,10 @@ const root = buildExportRoot(doc,["a"]);
 check(root.children.length===1 && root.children[0].geometry.attributes.position.count===4,"selection or indexing");
 mesh.uvs[1][0][0]=0.25;
 check(buildExportRoot(doc).children[0].geometry.attributes.position.count===5,"UV seam");
+obj.clipName="Turn"; obj.otherClips=[{name:"Jump",keys:[{frame:1,position:[0,0,0]},{frame:31,position:[0,2,0]}]}];
+doc.objects[1].parentId="a"; obj.position=[5,0,0];
+const selected=buildExportRoot(doc,["b"]);
+check(!selected.children[0].isMesh && selected.children[0].children[0].matrixWorld.elements[12]===5,"selected hierarchy");
 let url;
 HTMLAnchorElement.prototype.click=function(){url=this.href};
 for (const binary of [true,false]) {
@@ -30,6 +34,8 @@ for (const binary of [true,false]) {
   const blob = await (await fetch(url)).blob();
   const {objects,materials,geometries} = await importFile(new File([blob], binary?"model.glb":"model.gltf"),30);
   check(objects.length===3 && objects[0].name==="Test.A" && objects[0].metadata.tag===42,"objects");
+  check(objects[1].parentId===objects[0].id,"parent");
+  check(objects[0].otherClips.some(c=>c.name==="Jump" && c.keys[1].position[1]===2),"second clip");
   check(materials.length===2 && materials[0].roughness===0 && objects[0].materialId===objects[1].materialId,"materials");
   check(geometries[objects[0].geometryId].mesh.uvs[1][0][0]===0.25,"UVs");
   const key=objects[0].keyframes[1];

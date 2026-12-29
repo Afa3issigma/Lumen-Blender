@@ -1,27 +1,16 @@
+import {ancestors} from "./hierarchy";
 import * as THREE from "three";
 import { applyModifier } from "./modifiers";
 import { cloneMesh, transformMesh, type PolyMesh, type Vec3 } from "./mesh";
 import type { Bone, Doc, SceneObject } from "./types";
 
-const up = new THREE.Vector3(0, 1, 0);
-
 function eulerQuat(r: Vec3): THREE.Quaternion {
   return new THREE.Quaternion().setFromEuler(new THREE.Euler(r[0], r[1], r[2], "XYZ"));
 }
 
-function boneBasis(head: Vec3, tail: Vec3, twist: Vec3): THREE.Matrix4 {
-  const dir = new THREE.Vector3(tail[0] - head[0], tail[1] - head[1], tail[2] - head[2]);
-  if (dir.lengthSq() < 1e-10) dir.set(0, 1, 0);
-  dir.normalize();
-  const align = new THREE.Quaternion().setFromUnitVectors(up, dir);
-  const twistQ = eulerQuat(twist);
-  align.multiply(twistQ);
-  return new THREE.Matrix4().compose(new THREE.Vector3(head[0], head[1], head[2]), align, new THREE.Vector3(1, 1, 1));
-}
-
-export function posedBones(bones: Bone[]): Map<string, { head: Vec3; tail: Vec3 }> {
+export function posedBones(bones: Bone[]): Map<string, { head: Vec3; tail: Vec3; orientation:THREE.Quaternion }> {
   const byId = new Map(bones.map((b) => [b.id, b]));
-  const cache = new Map<string, { head: Vec3; tail: Vec3 }>();
+  const cache = new Map<string, { head: Vec3; tail: Vec3; orientation:THREE.Quaternion }>();
   const accum = new Map<string, THREE.Quaternion>();
   function quatOf(b: Bone): THREE.Quaternion {
     const hit = accum.get(b.id);
@@ -32,7 +21,7 @@ export function posedBones(bones: Bone[]): Map<string, { head: Vec3; tail: Vec3 
     accum.set(b.id, q);
     return q;
   }
-  function pose(b: Bone): { head: Vec3; tail: Vec3 } {
+  function pose(b: Bone): { head: Vec3; tail: Vec3; orientation:THREE.Quaternion } {
     const hit = cache.get(b.id);
     if (hit) return hit;
     const parent = b.parentId ? byId.get(b.parentId) : undefined;
@@ -40,7 +29,7 @@ export function posedBones(bones: Bone[]): Map<string, { head: Vec3; tail: Vec3 
     const dir = rest.clone().applyQuaternion(quatOf(b));
     const head: Vec3 = parent ? pose(parent).tail : [b.head[0], b.head[1], b.head[2]];
     const tail: Vec3 = [head[0] + dir.x, head[1] + dir.y, head[2] + dir.z];
-    const res = { head, tail };
+    const res = { head, tail, orientation:quatOf(b) };
     cache.set(b.id, res);
     return res;
   }
@@ -55,9 +44,8 @@ function skinMesh(mesh: PolyMesh, bones: Bone[], skin: { boneId: string; weight:
   for (const b of bones) {
     const pose = posed.get(b.id);
     if (!pose) continue;
-    const restM = boneBasis(b.head, b.tail, [0, 0, 0]);
-    const poseM = boneBasis(pose.head, pose.tail, [0, 0, 0]);
-    mats.set(b.id, poseM.multiply(restM.clone().invert()));
+    const local = new THREE.Matrix4().makeTranslation(-b.head[0],-b.head[1],-b.head[2]);
+    mats.set(b.id, new THREE.Matrix4().makeRotationFromQuaternion(pose.orientation).setPosition(...pose.head).multiply(local));
   }
   const pos = mesh.pos.slice();
   const v = new THREE.Vector3();
@@ -82,12 +70,16 @@ function skinMesh(mesh: PolyMesh, bones: Bone[], skin: { boneId: string; weight:
   return { pos, faces: mesh.faces.map((f) => f.slice()), uvs: mesh.uvs };
 }
 
-export function objectMatrixElements(obj: SceneObject): number[] {
+export function objectMatrixElements(obj: SceneObject, doc?:Doc): number[] {
   const m = new THREE.Matrix4().compose(
     new THREE.Vector3(...obj.position),
     new THREE.Quaternion().setFromEuler(new THREE.Euler(obj.rotation[0], obj.rotation[1], obj.rotation[2], "XYZ")),
     new THREE.Vector3(...obj.scale),
   );
+  if (doc && obj.parentId) {
+    const byId = new Map(doc.objects.map(o=>[o.id,o]));
+    for (const parent of ancestors(obj,byId)) m.premultiply(new THREE.Matrix4().fromArray(objectMatrixElements(parent)));
+  }
   return m.elements.slice();
 }
 
@@ -95,25 +87,25 @@ export function worldMesh(obj: SceneObject, mesh: PolyMesh): PolyMesh {
   return transformMesh(mesh, objectMatrixElements(obj));
 }
 
-export function evaluateMesh(obj: SceneObject, doc: Doc, opts?: { skipBoolean?: boolean; applySkin?: boolean }): PolyMesh {
+export function evaluateMesh(obj: SceneObject, doc: Doc, opts?: { skipBoolean?: boolean; applySkin?: boolean; posed?:Bone[] }): PolyMesh {
   const asset = obj.geometryId ? doc.geometries[obj.geometryId] : undefined;
   if (!asset) return { pos: [], faces: [] };
   let mesh = cloneMesh(asset.mesh);
+  if (opts?.applySkin !== false && obj.armatureId && obj.skin) {
+    const arm = doc.objects.find((o) => o.id === obj.armatureId && o.kind === "armature");
+    if (arm?.bones) mesh = skinMesh(mesh, opts?.posed ?? arm.bones, obj.skin);
+  }
   const resolve = (id: string) => {
     const target = doc.objects.find((o) => o.id === id);
     if (!target || !target.geometryId) return null;
     const local = evaluateMesh(target, doc, { skipBoolean: true, applySkin: true });
-    const world = worldMesh(target, local);
-    const inv = new THREE.Matrix4().fromArray(objectMatrixElements(obj)).invert();
+    const world = transformMesh(local, objectMatrixElements(target,doc));
+    const inv = new THREE.Matrix4().fromArray(objectMatrixElements(obj,doc)).invert();
     return transformMesh(world, inv.elements);
   };
   for (const mod of obj.modifiers) {
     if (opts?.skipBoolean && mod.type === "boolean") continue;
     mesh = applyModifier(mod, mesh, resolve);
-  }
-  if (opts?.applySkin !== false && obj.armatureId && obj.skin) {
-    const arm = doc.objects.find((o) => o.id === obj.armatureId && o.kind === "armature");
-    if (arm?.bones) mesh = skinMesh(mesh, arm.bones, obj.skin);
   }
   return mesh;
 }

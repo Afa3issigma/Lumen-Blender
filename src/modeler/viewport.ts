@@ -1,3 +1,4 @@
+import {ancestors} from "./hierarchy";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
@@ -214,7 +215,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
 
   function pick(ev: PointerEvent): THREE.Intersection | null {
     ndc(ev);
-    const meshes = [...entries.values()].map((e) => e.mesh).filter((m) => m.visible || true);
+    const meshes = [...entries.values()].map((e) => e.mesh).filter(m => m.visible && m.parent?.visible);
     const hits = raycaster.intersectObjects(meshes, false);
     return hits[0] ?? null;
   }
@@ -232,7 +233,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const m = o as THREE.Mesh;
       m.geometry?.dispose?.();
     });
-    content.remove(entry.group);
+    entry.group.removeFromParent();
   }
 
   function textureFrom(url: string, color = false): THREE.Texture {
@@ -329,6 +330,9 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     const state = useLumen.getState();
     applyCameraMode(state.ortho);
     cursor.position.set(...state.doc.cursor);
+    grid.scale.setScalar(state.gridSize);
+    grid.visible = state.showGrid;
+    renderer.toneMappingExposure = state.exposure;
     cursor.visible = true;
     hemi.visible = state.shading === "solid" || state.shading === "wire";
     workKey.visible = hemi.visible;
@@ -344,6 +348,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       if (uniforms?.aperture) uniforms.aperture.value = (camObj.aperture ?? 0.02) * 0.01;
     }
 
+    const hierarchy = new Map(state.doc.objects.map(o=>[o.id,o]));
     const seenIds = new Set<string>();
     for (const obj of state.doc.objects) {
       seenIds.add(obj.id);
@@ -359,7 +364,8 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
         entry = { group, mesh, edges, pickRev: "" };
         entries.set(obj.id, entry);
       }
-      entry.group.visible = obj.visible;
+      entry.group.visible = obj.visible && !ancestors(obj,hierarchy).some(p=>!p.visible);
+      const inView = !state.isolated || state.isolated.includes(obj.id);
       const pose = state.playing ? sampleObject(obj, state.frame, state.doc.settings.interp) : null;
       if (!gizmoDrag || obj.id !== state.activeId) {
         const p = pose?.position ?? obj.position;
@@ -379,11 +385,14 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       if (!asset) continue;
       const useEval = state.mode === "object" || state.mode === "material" || (state.mode === "edit" && state.previewMods && !stroke);
       let poly = asset.mesh;
-      const evalKey = `${asset.rev}|${useEval}|${JSON.stringify(obj.modifiers)}`;
-      if (useEval && obj.modifiers.length) {
+      const arm = obj.armatureId ? hierarchy.get(obj.armatureId) : undefined;
+      const boneRot = arm && state.playing ? sampleObject(arm,state.frame,state.doc.settings.interp).boneRot : undefined;
+      const posed = arm?.bones?.map(b=>({...b,rotation:boneRot?.[b.id] ?? b.rotation}));
+      const evalKey = JSON.stringify([obj.geometryId,asset.rev,useEval,obj.modifiers,posed]);
+      if (useEval && (obj.modifiers.length || posed)) {
         if (entry.evalKey !== evalKey) {
           try {
-            entry.evalPoly = evaluateMesh(obj, state.doc);
+            entry.evalPoly = evaluateMesh(obj, state.doc,{posed});
           } catch (err) {
             entry.evalPoly = asset.mesh;
             state.setError(err instanceof Error ? err.message : "Modifier failed");
@@ -392,15 +401,8 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
         }
         poly = entry.evalPoly ?? asset.mesh;
       }
-      if (obj.armatureId && state.playing && obj.bones == null) {
-        const arm = state.doc.objects.find((o) => o.id === obj.armatureId);
-        if (arm?.bones && pose) {
-          const posed = arm.bones.map((b) => ({ ...b, rotation: pose.boneRot[b.id] ?? b.rotation }));
-          void posed;
-        }
-      }
       const ao = state.shading === "rendered";
-      const rev = `${asset.rev}|${obj.modifiers.map((m) => `${m.id}${m.enabled}${m.levels}${m.amount}`).join(",")}|${obj.smooth}|${useEval}|${ao}|${state.showTopology}`;
+      const rev = `${evalKey}|${obj.smooth}|${state.shading}|${state.showTopology}`;
       if (entry.pickRev !== rev) {
         fillGeometry(entry.mesh.geometry, poly, obj.smooth || state.shading !== "solid", ao);
         entry.mesh.userData.triFace = entry.mesh.geometry.userData.triFace;
@@ -408,12 +410,12 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
         entry.edges.geometry = edgeGeometry(poly);
         entry.pickRev = rev;
       }
-      entry.mesh.visible = true;
+      entry.mesh.visible = inView;
       const matAsset = state.doc.materials.find((m) => m.id === obj.materialId);
       applyMaterial(entry.mesh, matAsset, state);
       const standard = entry.mesh.material as THREE.MeshStandardMaterial;
       if (standard && "vertexColors" in standard) standard.vertexColors = ao;
-      entry.edges.visible = state.shading === "wire" || state.shading === "solid" || state.mode === "edit" || state.showTopology;
+      entry.edges.visible = inView && (state.shading === "wire" || state.shading === "solid" || state.mode === "edit" || state.showTopology);
       (entry.edges.material as THREE.LineBasicMaterial).color.set(state.shading === "wire" ? 0xd7d2ea : 0x24222c);
       syncHelper(entry, obj, state);
     }
@@ -423,6 +425,13 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
         entries.delete(id);
       }
     }
+    for (const obj of state.doc.objects) {
+      const entry = entries.get(obj.id)!;
+      const parent = (obj.parentId && entries.get(obj.parentId)?.group) || content;
+      if (entry.group.parent !== parent) parent.add(entry.group);
+      if (entry.helper && obj.kind === "empty") entry.helper.visible = !state.isolated || state.isolated.includes(obj.id);
+    }
+    content.updateMatrixWorld(true);
     syncOverlay(state);
     syncGizmo(state);
     dirty = true;
@@ -525,7 +534,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
 
   let overlaySig = "";
   function syncOverlay(state: LumenState) {
-    const sig = `${state.mode}|${state.showTopology}|${state.elem}|${state.activeId}|${state.revision}|${state.selFaces.join(".")}|${state.selVerts.join(".")}`;
+    const sig = `${state.isolated?.join(",")}|${state.mode}|${state.showTopology}|${state.elem}|${state.activeId}|${state.revision}|${state.selFaces.join(".")}|${state.selVerts.join(".")}`;
     if (sig === overlaySig) return;
     overlaySig = sig;
     while (overlay.children.length) {
@@ -539,15 +548,13 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     const poly = state.doc.geometries[obj.geometryId]?.mesh;
     if (!poly) return;
     const entry = entries.get(obj.id);
-    if (!entry) return;
+    if (!entry?.mesh.visible || !entry.group.visible) return;
     if (state.selFaces.length) {
       const sub: PolyMesh = { pos: poly.pos, faces: state.selFaces.map((i) => poly.faces[i]).filter(Boolean) };
       const geo = new THREE.BufferGeometry();
       fillGeometry(geo, sub, false, false);
       const mesh = new THREE.Mesh(geo, selMat);
-      mesh.position.copy(entry.group.position);
-      mesh.quaternion.copy(entry.group.quaternion);
-      mesh.scale.copy(entry.group.scale);
+      mesh.matrixAutoUpdate=false; mesh.matrix.copy(entry.group.matrixWorld);
       overlay.add(mesh);
     }
     if (state.elem === "vert" || state.selVerts.length) {
@@ -558,9 +565,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
         const geo = new THREE.BufferGeometry();
         geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
         const points = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xe87d0d, size: 0.07 }));
-        points.position.copy(entry.group.position);
-        points.quaternion.copy(entry.group.quaternion);
-        points.scale.copy(entry.group.scale);
+        points.matrixAutoUpdate=false; points.matrix.copy(entry.group.matrixWorld);
         overlay.add(points);
       }
     }
@@ -569,9 +574,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const set = new Set(info.ngonFaces);
       if (set.size) {
         const lines = new THREE.LineSegments(edgeGeometry(poly, set), new THREE.LineBasicMaterial({ color: 0xe0b44a }));
-        lines.position.copy(entry.group.position);
-        lines.quaternion.copy(entry.group.quaternion);
-        lines.scale.copy(entry.group.scale);
+        lines.matrixAutoUpdate=false; lines.matrix.copy(entry.group.matrixWorld);
         overlay.add(lines);
       }
     }
@@ -581,7 +584,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     if (state.pivot === "cursor") return new THREE.Vector3(...state.doc.cursor);
     const poly = obj.geometryId ? state.doc.geometries[obj.geometryId]?.mesh : null;
     const ids = state.selVerts;
-    if (!poly || ids.length === 0) return entry.group.position.clone();
+    if (!poly || ids.length === 0) return entry.group.getWorldPosition(new THREE.Vector3());
     const worldOf = (i: number) => new THREE.Vector3(poly.pos[i * 3], poly.pos[i * 3 + 1], poly.pos[i * 3 + 2]).applyMatrix4(entry.group.matrixWorld);
     if (state.pivot === "individual" && ids.length === 1) return worldOf(ids[0]);
     if (state.pivot === "bbox") {
@@ -613,7 +616,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     for (const id of ids) {
       const entry = entries.get(id);
       if (!entry) continue;
-      c.add(entry.group.position);
+      c.add(entry.group.getWorldPosition(new THREE.Vector3()));
       n += 1;
     }
     return n ? c.multiplyScalar(1 / n) : new THREE.Vector3();
@@ -669,7 +672,9 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const ids = state.selectedIds.length ? state.selectedIds : state.activeId ? [state.activeId] : [];
       for (const id of ids) {
         const entry = entries.get(id);
-        if (entry) objectStarts.set(id, entry.group.matrix.clone());
+        const byId=new Map(state.doc.objects.map(o=>[o.id,o]));
+        const obj=byId.get(id);
+        if (entry && obj && !ancestors(obj,byId).some(p=>ids.includes(p.id))) objectStarts.set(id, entry.group.matrixWorld.clone());
       }
     }
     if (state.mode === "edit") {
@@ -687,7 +692,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       for (const [id, start] of objectStarts) {
         const entry = entries.get(id);
         if (!entry) continue;
-        delta.clone().multiply(start).decompose(entry.group.position, entry.group.quaternion, entry.group.scale);
+        entry.group.parent!.matrixWorld.clone().invert().multiply(delta).multiply(start).decompose(entry.group.position, entry.group.quaternion, entry.group.scale);
       }
       return;
     }
@@ -737,10 +742,10 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
         if (!entry) continue;
         let pos = entry.group.position.clone();
         if (state.snapVert) {
-          const near = nearestVert(pos, id, Math.max(0.2, state.gridSize));
+          const near = nearestVert(entry.group.getWorldPosition(new THREE.Vector3()), id, Math.max(0.2, state.gridSize));
           if (near) {
-            pos = near;
-            entry.group.position.copy(near);
+            pos = entry.group.parent!.worldToLocal(near);
+            entry.group.position.copy(pos);
           }
         }
         const r = entry.group.rotation;
@@ -779,7 +784,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     let best: THREE.Vector3 | null = null;
     let bestD = maxDist * maxDist;
     for (const [id, entry] of entries) {
-      if (id === excludeId || !entry.group.visible) continue;
+      if (id === excludeId || !entry.group.visible || !entry.mesh.visible) continue;
       const attr = entry.mesh.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
       if (!attr) continue;
       const step = Math.max(1, Math.floor(attr.count / 600));
@@ -966,8 +971,8 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     }
     const ids: string[] = [];
     for (const [id, entry] of entries) {
-      if (!entry.group.visible) continue;
-      const s = screenOf(entry.group.position.clone());
+      if (!entry.group.visible || (state.isolated && !state.isolated.includes(id))) continue;
+      const s = screenOf(entry.group.getWorldPosition(new THREE.Vector3()));
       if (!s.behind && inRegion(s.x, s.y, r)) ids.push(id);
     }
     if (additive) {
@@ -1112,7 +1117,8 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     if (!obj || !entry || !s.base) return;
     const mesh = cloneMesh(s.kind === "grab" ? s.base : state.doc.geometries[obj.geometryId!].mesh);
     const radius = state.brushRadius;
-    const strength = state.brushStrength * 0.15;
+    const pressure = ev.pointerType === "pen" ? ev.pressure : 1;
+    const strength = state.brushStrength * pressure * 0.15;
     const point = (hit?.point ?? s.last ?? new THREE.Vector3()).clone();
     const normal = (hit?.face && hit.normal ? hit.normal.clone() : s.normal ?? new THREE.Vector3(0, 1, 0)).normalize();
     const prev = s.last ?? point;
@@ -1130,7 +1136,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const fall = t * t * (3 - 2 * t);
       let disp = new THREE.Vector3();
       const brush = state.brush;
-      if (s.kind === "grab" || brush === "grab") disp.copy(delta).multiplyScalar(fall);
+      if (s.kind === "grab" || brush === "grab") disp.copy(delta).multiplyScalar(fall * pressure);
       else if (brush === "smooth") {
         disp.subVectors(localPoint, v).multiplyScalar(fall * strength * 2);
         const worldDisp = disp.clone().transformDirection(entry.group.matrixWorld);
@@ -1138,7 +1144,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       } else if (brush === "flatten") {
         const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, point);
         const dist = plane.distanceToPoint(world);
-        disp.copy(normal).multiplyScalar(-dist * fall * state.brushStrength);
+        disp.copy(normal).multiplyScalar(-dist * fall * pressure * state.brushStrength);
       } else if (brush === "pinch" || brush === "crease") {
         disp.subVectors(point, world);
         disp.y *= brush === "crease" ? 0.2 : 1;
@@ -1298,27 +1304,31 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   const unsub = useLumen.subscribe(() => sync());
   sync();
 
+  let previousTime = performance.now();
   let acc = 0;
   renderer.setAnimationLoop((time) => {
     if (disposed) return;
     const state = useLumen.getState();
     const now = time;
+    const dt = Math.max(0, Math.min(0.25, (time - previousTime) / 1000));
+    previousTime = time;
     if (state.playing) {
-      acc += 1 / 60;
-      const step = 1 / Math.max(1, state.doc.settings.fps);
-      if (acc >= step) {
-        acc = 0;
-        let frame = state.frame + 1;
-        if (frame > state.doc.settings.frameEnd) {
-          if (state.loopAnim) frame = state.doc.settings.frameStart;
+      const {frameStart,frameEnd,fps} = state.doc.settings;
+      acc += dt * state.speed * Math.max(1,fps);
+      const advance = Math.floor(acc);
+      if (advance) {
+        acc -= advance;
+        let frame = state.frame + advance;
+        if (frame > frameEnd) {
+          if (state.loopAnim) frame = frameStart + (frame - frameStart) % Math.max(1,frameEnd-frameStart+1);
           else {
-            frame = state.doc.settings.frameEnd;
-            state.patchUi({ playing: false });
+            frame = frameEnd;
+            state.patchUi({playing:false});
           }
         }
         state.setFrame(frame);
       }
-    }
+    } else acc = 0;
     const moved = orbit.update();
     if (!dirty && !moved) return;
     frames++;
@@ -1361,10 +1371,11 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     dirty = true;
   }
 
-  async function capturePNG(scale = 1) {
+  async function capturePNG(scale = 1, transparent = false) {
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(2, Math.floor(rect.width * scale));
     const h = Math.max(2, Math.floor(rect.height * scale));
+    if (w*h > 24000000 || Math.max(w,h)>renderer.capabilities.maxTextureSize) throw Error("Choose a smaller PNG scale.");
     const target = new THREE.WebGLRenderTarget(w, h, { colorSpace: THREE.SRGBColorSpace });
     const prev = renderer.getRenderTarget();
     const aspect = persp.aspect;
@@ -1372,16 +1383,28 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       persp.aspect = w / h;
       persp.updateProjectionMatrix();
     }
-    renderer.setRenderTarget(target);
-    renderer.render(scene, camera);
     const buf = new Uint8Array(w * h * 4);
-    renderer.readRenderTargetPixels(target, 0, 0, w, h, buf);
-    renderer.setRenderTarget(prev);
-    if (camera === persp) {
-      persp.aspect = aspect;
-      persp.updateProjectionMatrix();
+    const alpha = renderer.getClearAlpha();
+    const oldGrid = grid.visible, oldCursor = cursor.visible;
+    try {
+      if (transparent) {
+        renderer.setClearAlpha(0);
+        grid.visible = cursor.visible = false;
+      }
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+      renderer.readRenderTargetPixels(target, 0, 0, w, h, buf);
+    } finally {
+      grid.visible = oldGrid;
+      cursor.visible = oldCursor;
+      renderer.setClearAlpha(alpha);
+      renderer.setRenderTarget(prev);
+      if (camera === persp) {
+        persp.aspect = aspect;
+        persp.updateProjectionMatrix();
+      }
+      target.dispose();
     }
-    target.dispose();
     const out = document.createElement("canvas");
     out.width = w;
     out.height = h;
@@ -1453,6 +1476,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     resize,
     frameSelection,
     capturePNG,
+    snapshotCanvas() { renderer.render(scene,camera); dirty=true; return canvas; },
     lookThroughActive,
     setView,
     dispose() {

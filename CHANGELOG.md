@@ -1,5 +1,24 @@
 # Lumen release history
 
+## 1.2.0
+
+- The release badge stays visible on narrow screens. The browser tab also shows the version.
+- GLB and glTF preserve mesh parent chains, local transforms and multiple named transform clips. A selected child exports with transform-only ancestors. Drag an Outliner item onto another to parent it. Local transforms stay fixed, so world position can change.
+- File → Automate opens a JavaScript editor with API suggestions, console output, local macros and one-step undo. See [the scripting guide](AUTOMATE.md) for batch processing.
+- File → Project history stores up to 12 named snapshots with thumbnails in this browser. Restore supports legacy raw autosaves. Storage errors now surface in the editor.
+- File → Inspect scene checks mesh connectivity, repeated indices, duplicate faces, edge winding, local image availability, missing materials and vertex limits.
+- View includes selection isolation and fullscreen. The Outliner includes grid spacing, visibility and exposure controls. The status bar includes visible base vertex counts.
+- Added adjustable loop cut placement, UV interpolation along the cut and stylus pressure for sculpt brushes.
+- Playback uses elapsed time and has a 0.25× to 4× multiplier. Armature keys capture bone rotations. Mesh properties let you choose a rig, and bound meshes deform without requiring a modifier.
+- PNG capture offers resolution multipliers and transparent backgrounds.
+
+### Boundaries of this release
+
+- Keep original source files. Imported skeletal bindings, morph targets, advanced texture channels and exact animation tangents are still unsupported. A mesh export bakes the current native pose. Animation clips with matching names share a timeline. Rigs use local-space weights. Use aligned origins.
+- Inspector checks base geometry. It does not prove a mesh is watertight or find every geometric intersection.
+- Snapshot history and macros are local to the current browser and origin. A downloaded project remains the portable backup.
+- The broader wishlist is open. Remaining work includes rig interchange, more modeling and sculpting tools, texture painting and baking, constraints, simulation, additional formats and renderers, plugin support and the remaining signature workspaces.
+
 ## 1.1.0
 
 - Export visible meshes or just the selected visible meshes. Project saves still include the entire scene. Invalid geometry and mismatched UVs now produce errors.

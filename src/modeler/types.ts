@@ -128,6 +128,8 @@ export type SceneObject = {
   modifiers: Modifier[];
   smooth: boolean;
   keyframes: Keyframe[];
+  clipName?: string;
+  otherClips?: {name:string; keys:Keyframe[]}[];
   primitive?: PrimitiveSpec | null;
   lightIntensity?: number;
   lightColor?: string;
