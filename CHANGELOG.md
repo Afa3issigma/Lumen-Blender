@@ -1,5 +1,9 @@
 # Lumen release history
 
+## 2.3.3 Viewport menu
+
+- ✅ The right-click menu stays open when the pointer leaves. Choose an action, click outside or press Escape to close it.
+
 ## 2.3.2 Desktop context menu
 
 - ✅ Suppress the browser menu when a right-click lands on the newly opened Lumen menu or viewport controls.

@@ -303,7 +303,10 @@ export function ModelerApp() {
   const toggleMenu = (id: BarMenu) => setMenuOpen((cur) => (cur === id ? null : id));
 
   return (
-    <div className="lm" style={{ ["--side-w" as string]: `${sideW}px` }}>
+    <div className="lm" style={{ ["--side-w" as string]: `${sideW}px` }}
+      onPointerDownCapture={(e) => {
+        if (s.menu && e.target instanceof Element && !e.target.closest(".lm-menu")) s.patchUi({ menu: null });
+      }}>
       {menuOpen && <div className="lm-dismiss" onClick={closeMenu} />}
       <header className="lm-top">
         <div className="lm-menubar">
@@ -492,7 +495,7 @@ export function ModelerApp() {
       {s.toast && <div className="lm-toast" onClick={s.dismissToast}>{s.toast}</div>}
       {s.menu && (
         // Some browsers dispatch contextmenu after pointerup, over the newly mounted menu.
-        <div className="lm-menu" onContextMenuCapture={(e) => e.preventDefault()} style={{ left: s.menu.x, top: s.menu.y }} onMouseLeave={() => s.patchUi({ menu: null })}>
+        <div className="lm-menu" onContextMenuCapture={(e) => e.preventDefault()} style={{ left: s.menu.x, top: s.menu.y }}>
           <MenuItem label="Frame selection" onClick={() => { viewRef.current?.frameSelection(); s.patchUi({ menu: null }); }} />
           {SHADINGS.map((mode) => (
             <MenuItem key={mode} label={mode[0].toUpperCase() + mode.slice(1)} onClick={() => s.patchUi({ shading: mode, menu: null })} />
