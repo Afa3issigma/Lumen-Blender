@@ -243,9 +243,14 @@ export async function export3MF(doc:Doc,selected?:string[]){
  download("lumen.3mf",new Blob([printArchive(doc,selected) as BlobPart],{type:"model/3mf"}))
 }
 export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[], onlyClip?: string) {
+  const filename=onlyClip?.replace(/[^a-zA-Z0-9 _.-]/g,"_") || "model";
+  download(filename+(binary?".glb":".gltf"), await encodeGLTF(doc,binary,selected,onlyClip));
+}
+
+export async function encodeGLTF(doc: Doc, binary: boolean, selected?: string[], onlyClip?: string, loader = new THREE.TextureLoader()) {
   const root = buildExportRoot(doc, selected, true);
   try {
-    const loader = new THREE.TextureLoader();
+
     const seen = new Set<THREE.Material>();
     const clips = new Map<string, THREE.KeyframeTrack[]>();
     const children: THREE.Object3D[] = [];
@@ -315,7 +320,7 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[],
       }
     }
     if(onlyClip && !clips.get(onlyClip)?.length) throw Error("No exportable transform or joint tracks in "+onlyClip+".");
-    const filename=onlyClip?.replace(/[^a-zA-Z0-9 _.-]/g,"_") || "model";
+
     const animations = [...clips]
       .filter(([, tracks]) => tracks.length)
       .map(([name, tracks]) => new THREE.AnimationClip(name, -1, tracks));
@@ -324,9 +329,9 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[],
       exporter.parse(root, resolve, reject, { binary, trs: true, animations });
     });
     if (binary && data instanceof ArrayBuffer) {
-      download(filename+".glb", new Blob([data], { type: "model/gltf-binary" }));
+      return new Blob([data], { type: "model/gltf-binary" });
     } else {
-      download(filename+".gltf", new Blob([JSON.stringify(data)], { type: "model/gltf+json" }));
+      return new Blob([JSON.stringify(data)], { type: "model/gltf+json" });
     }
   } finally {
     disposeRoot(root);

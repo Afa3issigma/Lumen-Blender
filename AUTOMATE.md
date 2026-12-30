@@ -178,3 +178,53 @@ lumen.exportGLB();
 - `lumen.texture(id, imageDataURL, channel)` assigns an embedded base64 PNG, JPEG or WebP to an independent base material. Use `color` (default), `normal`, `roughness`, `metalness` or `emission`. Pass null to clear a map. A color image switches off nodes on the new material and sets the tint to white. Face overrides remain independent. Use valid local image data within the script result size limit. Remote URLs are rejected.
 - `lumen.delete(id)` removes an unlocked object. Detach children, modifier targets and rig dependencies first. Select another Studio camera before removing the active one. Removing the last mesh user frees its geometry. Materials stay in the project.
 - When a queued command fails, the diagnostic identifies the script call line, command number, operation and target where available. The previous document stays intact. Syntax errors and timeouts may occur before any command runs.
+
+## Terminal workflow in 3.1.0
+
+Use Node 24 and run `npm ci` with development and optional dependencies installed. Run the following from the repository root in a clean output directory. [Ripple](examples/surfaces.js) expects the default Cube and replaces it with a tapered flask, swept handle and animated stopper.
+
+```sh
+npm run --silent automate -- run examples/surfaces.js --output out/Ripple.lumen
+npm run --silent automate -- run examples/surfaces.js --output out/Ripple.glb
+npm run --silent automate -- inspect out/Ripple.glb --json
+npm run --silent automate -- inspect out/Ripple.lumen --json
+```
+
+To modify the saved project, put `lumen.move("@Brass handle", [0.05,0,0]);` in `edit.js` and run these examples with fresh destination names.
+
+```sh
+npm run --silent automate -- run edit.js --project out/Ripple.lumen --output out/revised.lumen
+npm run --silent automate -- run edit.js --project out/Ripple.lumen --output out/revised.gltf
+npm run --silent automate -- edit.js out/batch out/Ripple.lumen out/revised.lumen --obj
+```
+
+- A fresh run starts from the editor's default scene. The CLI starts with no selection. Use IDs or unique names for portable scripts. Batch mode accepts multiple native inputs and emits one native project per input, or static OBJ files with `--obj`.
+- Standard output contains one JSON record per job. Check `ok`, job index, input, requested output, script, warnings, log and any error. A failed job exits nonzero after remaining batch jobs run. Native counts include hidden objects and evaluated mesh instances. GLB and glTF counts reflect exported nodes and vertices, including splits for UVs and normals. The CLI checks those formats with the Khronos validator before writing. Use self-contained files for inspection.
+- QuickJS receives scene data and queues commands. Scripts cannot choose host paths or fetch URLs. `--timeout 1500` sets JavaScript time in milliseconds (100–5000), and `--memory 32` sets the QuickJS heap limit in MiB (8–64). Each job has a separate 60-second deadline and a 768 MiB V8 old-space limit. These limits do not bound total native memory. Ctrl+C cancels the batch. Completed jobs remain. Outputs use a temporary file and an exclusive hard link on the destination filesystem. Existing files are never replaced.
+- The terminal uses CPU geometry and a native canvas for packed PNG, JPEG and WebP textures. No browser, display or GPU is needed for export. OBJ omits images, materials and animation. Studio image rendering still requires the browser. Only the requested output path is written, even when the script requests an editor download.
+
+## Bézier curves, lofts and sweeps
+
+`lumen.curve` returns reusable input data. Validation and sampling happen when a loft or sweep consumes it. Use absolute XYZ coordinates for knots and handles. Four plain points on an open curve specify one cubic Bézier segment, with handles in the middle. For a chain of segments use objects such as `{point:[0,0,0], out:[1,0,0]}` and `{point:[2,1,0], in:[1,1,0]}`. Omitted handles coincide with their knot. Closed profiles connect back to the first knot automatically.
+
+A curved tube with an open end at each side can be built as follows.
+
+```js
+const path = lumen.curve({
+  points: [[0,0,0], [1,2,0], [3,2,0], [4,0,0]], resolution: 40
+});
+const profile = lumen.curve({
+  closed: true, resolution: 24,
+  points: Array.from({length:24}, (_,i) => {
+    const a = i * Math.PI / 12;
+    return [.15*Math.cos(a), .1*Math.sin(a), 0];
+  })
+});
+lumen.sweep(profile, path, {name:"Tube", twist:Math.PI/2});
+lumen.color("$last", "#408d9d");
+```
+
+- Sweep uses an XY profile at Z=0 and transports its axes along an open path. Twist is the total angle in radians. Adjust the path's resolution separately. Avoid abrupt reversals and profiles wider than the bend radius.
+- For a tapered shell see the three `ring` calls in [Ripple](examples/surfaces.js). Loft accepts 2–128 sections, all open or all closed. Sections resample to a common resolution and align by minimum squared distance, including reversed order and closed seam shifts. Add intermediate sections for more control. Straight spans connect adjacent sections.
+- Both operations accept `name`, `position`, `resolution` (3–256 segments), `smooth` and `generateUVs` (both default true) and `capped` (default false). Use simple planar end profiles for caps. UVs run across the profile and along the surface. Pack cap islands separately before baking. Check tight bends and crossing profiles in Inspector.
+- Each operation creates an ordinary editable mesh and sets `$last`. Save the source script to change curve parameters and regenerate. A saved mesh has no live curve dependency.

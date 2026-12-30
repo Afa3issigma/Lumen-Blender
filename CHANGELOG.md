@@ -1,5 +1,14 @@
 # Lumen release history
 
+## 3.1.0 Headless Automate and surface modeling
+
+**Release count toward 4.0.0** — 1 of 3 available 3.x slots used after 3.0.0. One more planned for previews, optimization and reflections. Reserve the last slot for a verified blocker only. No known blocker for this milestone.
+
+- ✅ Run and inspect scenes in Node, batch edits, save native projects and export GLB, glTF or OBJ. JSON reports identify failed jobs. QuickJS limits, cancellation and exclusive output creation protect existing files.
+- ✅ Build editable lofts and swept profiles with Bézier handles, seam alignment, twist, optional caps and UVs. [Try Ripple](examples/surfaces.js) or [read the guide](AUTOMATE.md#terminal-workflow-in-310).
+- ✅ Verified with `npm test` (88 passed), `npm run typecheck` and `npm run build`. Chromium ran the same script, undid it and opened the terminal project. Mesh positions agreed within 1.4 × 10⁻¹⁷ units. Ripple has 690 native vertices and 1,368 triangles. GLB and glTF each retained 1,368 triangles, three materials and one animation with zero Khronos errors or warnings. The CLI also read an older 2.4.1 project.
+- Keep the script for parametric edits. Sweep paths are open. Studio preview rendering remains browser-only.
+
 ## 3.0.0 Creative Suite
 
 - ✅ **Rendering → Studio** frames all visible meshes or the selection from four angles. Choose the output dimensions first. Each angle reuses the dedicated perspective camera and updates the cursor for lighting. Existing user cameras stay intact. Switch on **Seamless backdrop** to add a curved, colorable floor and wall to the render only. The floor fits all visible meshes at the first frame. Turntables require the backdrop off.

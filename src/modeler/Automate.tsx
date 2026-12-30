@@ -5,7 +5,7 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { autocompletion } from "@codemirror/autocomplete";
 import { exportGLTF } from "./io";
 import type { Doc } from "./types";
-import { methods, type applyCommands } from "./automate";
+import { scriptObjects, methods, type applyCommands } from "./automate";
 import { useLumen } from "./store";
 
 const example = `// Build a staircase of editable cubes
@@ -124,18 +124,7 @@ export default function Automate({ close }: { close: () => void }) {
       folders: before.doc.folders,
       timeout: seconds * 1000,
       code: editor.current!.state.doc.toString(),
-      objects: before.doc.objects.map(({ id, name, position, kind, geometryId, rotation, scale, folderId, visible, locked }) => ({
-        folderId: folderId ?? null, visible, locked,
-        rotation,
-        scale,
-        faces: geometryId ? before.doc.geometries[geometryId]?.mesh.faces : undefined,
-        id,
-        name,
-        position,
-        kind,
-        selected: before.selectedIds.includes(id),
-        vertices: geometryId ? before.doc.geometries[geometryId]?.mesh.pos : undefined,
-      })),
+      objects: scriptObjects(before.doc, before.selectedIds),
     });
   }
   return (

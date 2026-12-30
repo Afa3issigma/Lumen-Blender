@@ -1,3 +1,4 @@
+import { buildSurface } from "./surfaces";
 import { removeObject, assignUV, assignTexture } from "./scriptAssets";
 import {folderMethods, folderCommands} from "./scriptFolders";
 import {mergeMeshes} from "./merge";
@@ -18,6 +19,9 @@ import { uid, type Doc, type Vec3, type PrimitiveSpec } from "./types";
 
 export const methods = [
   ...folderMethods,
+  ["curve","curve({points, closed, resolution}) — reusable Bézier descriptor"],
+  ["loft","loft([profiles], {name, resolution, smooth, capped, generateUVs}) — editable mesh becomes $last"],
+  ["sweep","sweep(profile, path, {name, twist, capped}) — XY profile, twist in radians"],
   ["folders","folders — starting folder list with id, name and parentId"],
   ["mergeMeshes","mergeMeshes(objects, active = first) — combine static meshes into $last"],
   ["modifier", "modifier(id, action, typeOrIndex, settings) — add, set, move, remove, apply"],
@@ -128,6 +132,14 @@ function selectionFor(mesh: PolyMesh, id: string, elem: Elem, items: unknown): S
 }
 
 // Validate the entire transaction on a private copy before exposing any edits.
+export function scriptObjects(source:Doc, selected:string[]=[]){
+  const ids=new Set(selected);
+  return source.objects.map(({id,name,position,kind,geometryId,rotation,scale,folderId,visible,locked})=>{
+    const mesh=geometryId ? source.geometries[geometryId]?.mesh : undefined;
+    return {id,name,position,kind,rotation,scale,folderId:folderId??null,visible,locked,selected:ids.has(id),vertices:mesh?.pos,faces:mesh?.faces};
+  });
+}
+
 export function applyCommands(source: Doc, commands: unknown) {
   if (!Array.isArray(commands) || commands.length > 1000) throw Error("Maximum 1,000 commands per run.");
   const doc = structuredClone(source);
@@ -198,12 +210,13 @@ export function applyCommands(source: Doc, commands: unknown) {
         lastId=made.id;
         continue;
       }
-      if (op === "primitive" || op === "mesh") {
+      if (op === "primitive" || op === "mesh" || op === "loft" || op === "sweep") {
+        const surface = op==="loft" || op==="sweep" ? buildSurface(op,a,b,c) : undefined;
         const primitive = op === "primitive";
         if (primitive && !["cube", "sphere", "plane", "torus", "cone", "capsule", "cylinder", "rounded"].includes(a))
           throw Error("Unknown primitive.");
         const spec = primitive ? defaultSpec(a as PrimitiveSpec["type"]) : null;
-        const mesh: PolyMesh = spec ? meshFromSpec(spec) : { pos: b, faces: c };
+        const mesh: PolyMesh = surface?.mesh ?? (spec ? meshFromSpec(spec) : { pos: b, faces: c });
         const error = validateMesh(mesh);
         if (error || !mesh.faces.length) throw Error(error || "Mesh needs faces.");
         total += mesh.pos.length / 3;
@@ -212,8 +225,8 @@ export function applyCommands(source: Doc, commands: unknown) {
         doc.geometries[geometryId] = { mesh, rev: 1 };
         doc.objects.push({
           id: uid("obj"),
-          name: label(primitive ? b : a),
-          position: vector((primitive ? c : d) ?? [0, 0, 0]),
+          name: label(surface ? surface.options.name ?? op : primitive ? b : a),
+          position: vector((surface ? surface.options.position : primitive ? c : d) ?? [0, 0, 0]),
           kind: "mesh",
           parentId: null,
           scale: [1, 1, 1],
@@ -221,7 +234,7 @@ export function applyCommands(source: Doc, commands: unknown) {
           geometryId,
           visible: true,
           locked: false,
-          smooth: false,
+          smooth: surface ? surface.options.smooth ?? true : false,
           primitive: spec,
           modifiers: [],
           keyframes: [],
