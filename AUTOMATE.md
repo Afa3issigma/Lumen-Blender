@@ -200,8 +200,8 @@ npm run --silent automate -- edit.js out/batch out/Ripple.lumen out/revised.lume
 
 - A fresh run starts from the editor's default scene. The CLI starts with no selection. Use IDs or unique names for portable scripts. Batch mode accepts multiple native inputs and emits one native project per input, or static OBJ files with `--obj`.
 - Standard output contains one JSON record per job. Check `ok`, job index, input, requested output, script, warnings, log and any error. A failed job exits nonzero after remaining batch jobs run. Native counts include hidden objects and evaluated mesh instances. GLB and glTF counts reflect exported nodes and vertices, including splits for UVs and normals. The CLI checks those formats with the Khronos validator before writing. Use self-contained files for inspection.
-- QuickJS receives scene data and queues commands. Scripts cannot choose host paths or fetch URLs. `--timeout 1500` sets JavaScript time in milliseconds (100–5000), and `--memory 32` sets the QuickJS heap limit in MiB (8–64). Each job has a separate 60-second deadline and a 768 MiB V8 old-space limit. These limits do not bound total native memory. Ctrl+C cancels the batch. Completed jobs remain. Outputs use a temporary file and an exclusive hard link on the destination filesystem. Existing files are never replaced.
-- The terminal uses CPU geometry and a native canvas for packed PNG, JPEG and WebP textures. No browser, display or GPU is needed for export. OBJ omits images, materials and animation. Studio image rendering still requires the browser. Only the requested output path is written, even when the script requests an editor download.
+- QuickJS receives scene data and queues commands. Scripts cannot choose host paths or fetch URLs. `--timeout 1500` sets JavaScript time in milliseconds (100–5000), and `--memory 32` sets the QuickJS heap limit in MiB (8–64). Preview ZIP jobs have a 300-second deadline. Other jobs have a 60-second deadline and a 768 MiB V8 old-space limit. These limits do not bound total native memory. Ctrl+C cancels the batch. Completed jobs remain. Outputs use a temporary file and an exclusive hard link on the destination filesystem. Existing files are never replaced.
+- The terminal uses CPU geometry and a native canvas for packed PNG, JPEG and WebP textures. No browser, display or GPU is needed for export. OBJ omits images, materials and animation. Image previews require WebGL 2 in the editor or headless Chromium. Only the requested output path is written, even when the script requests an editor download.
 
 ## Bézier curves, lofts and sweeps
 
@@ -228,3 +228,56 @@ lumen.color("$last", "#408d9d");
 - For a tapered shell see the three `ring` calls in [Ripple](examples/surfaces.js). Loft accepts 2–128 sections, all open or all closed. Sections resample to a common resolution and align by minimum squared distance, including reversed order and closed seam shifts. Add intermediate sections for more control. Straight spans connect adjacent sections.
 - Both operations accept `name`, `position`, `resolution` (3–256 segments), `smooth` and `generateUVs` (both default true) and `capped` (default false). Use simple planar end profiles for caps. UVs run across the profile and along the surface. Pack cap islands separately before baking. Check tight bends and crossing profiles in Inspector.
 - Each operation creates an ordinary editable mesh and sets `$last`. Save the source script to change curve parameters and regenerate. A saved mesh has no live curve dependency.
+
+## 4.0.0 production workflow
+
+Run these from the repository root after `npm ci` with Node 24. Each command needs a fresh output name. Only ZIP jobs need Chromium. Install Chromium with WebGL 2 and set `LUMEN_CHROMIUM` to its executable if it is outside the detected locations. The CLI uses Playwright Core and accepts software WebGL through SwiftShader. Browser network requests are blocked. Pack images into your project first.
+
+```sh
+npm run --silent automate -- run examples/ripple-hd.js --output out/Ripple-HD.lumen
+npm run --silent automate -- run examples/levels.js --project out/Ripple-HD.lumen --output out/Ripple-levels.lumen
+npm run --silent automate -- run examples/previews.js --project out/Ripple-HD.lumen --output out/views.zip
+npm run --silent automate -- run examples/compare.js --project out/Ripple-levels.lumen --output out/comparison.zip
+npm run --silent automate -- run examples/reduced.js --project out/Ripple-levels.lumen --output out/reduced.glb
+npm run --silent automate -- inspect out/reduced.glb --json
+```
+
+You can also paste the [flask script](examples/ripple-hd.js) into **File → Automate** on the default scene. Run it once, then replace the script with [the preview example](examples/previews.js) and click **Download previews** after it finishes. In the editor, a failed or cancelled render discards that run's edits. A successful modeling run is one undo step.
+
+### Preview ZIP
+
+```js
+lumen.renderViews({
+  views: ["front", "rear", "left", "right", "top", "perspective"],
+  width: 640, height: 480, frame: 1, format: "png",
+  antialias: true, background: "transparent", contactSheet: true, turntable: 12
+});
+```
+
+- Queue one request per run. It uses the final scene. File paths belong to the CLI caller. A non-ZIP destination saves or exports the model and warns if a preview was requested.
+- Use up to 12 views. The five orthographic directions above plus `bottom` share scale. Front looks from +Z and top from +Y. Use `"@Camera"` for a named camera's own framing. Use `selection: ["@Ripple", "@Brass handle"]` to frame particular meshes. Other visible objects remain in the shot. The camera and viewport stay unchanged.
+- `turntable` adds up to 120 evenly spaced frames around world Y with the animation held at `frame`. Set `views: []` for just the orbit. Contact sheets contain the requested views. Scripted previews use Studio WebGL lighting without the fixed sweep, motion blur, path tracing or lens blur.
+- Choose `png`, `webp` or `jpeg`. Set a six-digit hex background or request transparency. JPEG composites transparent pixels over Studio's background color. Antialiasing renders at twice the width and height before downsampling. Each dimension is 32–4096 pixels, with a 16-megapixel working frame, 128 million total output pixels and 128 MiB of encoded frames per batch. Device limits can be lower.
+
+### Editable levels of detail
+
+```js
+lumen.generateLODs("@Ripple", {levels:[1, .65, .30, .10]});
+lumen.renderViews({compareLOD:"@Ripple"});
+```
+
+The original is level 0. Supply up to eight decreasing triangle ratios. Copies are hidden, editable evaluated meshes. Reports give actual counts and reasons for missed targets. Safe levels are numbered consecutively. Check the report before requesting a specific number. The comparison request produces a labeled PNG in a ZIP for the original and up to eight variants at frame 1.
+
+**Assets → Optimize** provides the same reducer, a side-by-side comparison and visibility controls. For CLI export, `lumen.useLOD("@Ripple", 1)` shows the first reduced mesh and hides its siblings. Level 0 restores the source. The visibility switch refuses to hide children of a source. Use a selected mesh export for such hierarchies. Native counts include hidden copies. Compare `visibleTriangles` with `exported.triangles` for a complete visible-scene export.
+
+Sharp edges, boundaries, UV discontinuities and material splits constrain simplification. The reducer excludes degenerate triangles and only welds exactly coincident compatible edge pairs. It preserves the source transform and rigid animation. Bound or skinned meshes, morph targets, simulations, active sculpt masks and live target dependencies are skipped with diagnostics. Use the existing `mergeMeshes` command explicitly for compatible static parts. Keep independently moving objects separate. Rebuild copies after changing the source.
+
+### Environment and reflections
+
+```js
+lumen.environment({preset:"softbox", intensity:1.2, rotation:45, background:false, quality:"balanced", probe:false});
+```
+
+- Choose `studio`, `softbox` or `sunset`, or load Radiance HDR or EXR in Studio. Specifying a preset replaces the imported map. Omit the preset to keep it. Adjust intensity from 0 to 20 and rotation in degrees. Hiding the sky keeps its lighting and highlights. The Rendered viewport uses these settings. Material mode retains its independent preview lights.
+- Low uses a smaller map and skips the local probe. Balanced and high allow a local cubemap at the 3D cursor in Studio WebGL renders, with 128 or 256 pixels per face. Place the cursor outside geometry. The probe approximates nearby reflections from one point. It adds six scene draws and does not run in the interactive viewport or path tracer. [Compare finishes](examples/reflections.js) with a hidden sky.
+- Native projects retain the map, settings, editable variants and originals. GLB and glTF export visible geometry, supported material properties, textures and animation. They omit Studio lighting, probes and the LOD switching relationship. OBJ contains static geometry, normals and UVs without material images, lighting or animation. Image files bake the visible result.

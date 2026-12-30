@@ -1,7 +1,7 @@
 import { withSweep } from "./presentation";
 import { orbitShot } from "./precision";
 import * as T from "three";
-import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
+import { environment } from "./environment";
 import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
 import { zipSync } from "fflate";
 import {setGroups,slotIds} from "./finishes";
@@ -40,40 +40,6 @@ function light(o: SceneObject, doc: Doc, c: RenderOptions) {
   }
   return l;
 }
-async function environment(url: string) {
-  if (url) {
-    if (!url.startsWith("data:")) throw Error("Reload the HDR image from disk.");
-    const response = await fetch(url);
-    const data = await response.arrayBuffer();
-    const header = new TextDecoder().decode(data.slice(0, 4096));
-    const exr = new DataView(data).getUint32(0, true) === 20000630;
-    const dims = header.match(/-Y\s+(\d+)\s+\+X\s+(\d+)/);
-    if (!exr && (!dims || Number(dims[1]) * Number(dims[2]) > 16777216))
-      throw Error("Use a Radiance HDR up to 16 megapixels.");
-    const parsed = exr
-      ? new (await import("three/examples/jsm/loaders/EXRLoader.js")).EXRLoader().parse(data)
-      : new HDRLoader().parse(data);
-    if ((parsed.width ?? 0) * (parsed.height ?? 0) > 16777216) throw Error("Use an environment up to 16 megapixels.");
-    const map = new T.DataTexture(parsed.data, parsed.width, parsed.height, T.RGBAFormat, T.HalfFloatType);
-    map.flipY = !exr;
-    map.needsUpdate = true;
-    map.minFilter = map.magFilter = T.LinearFilter;
-    map.mapping = T.EquirectangularReflectionMapping;
-    return map;
-  }
-  const data = new Uint16Array(128 * 64 * 4);
-  for (let y = 0; y < 64; y++)
-    for (let x = 0; x < 128; x++) {
-      const v = y / 64,
-        t = 0.09 + 0.5 * v + 3 * Math.exp(-((x - 32) ** 2 + (y - 46) ** 2) / 80);
-      data.set([t * 0.94, t, t * 1.1, 1].map(T.DataUtils.toHalfFloat), (y * 128 + x) * 4);
-    }
-  const map = new T.DataTexture(data, 128, 64, T.RGBAFormat, T.HalfFloatType);
-  map.mapping = T.EquirectangularReflectionMapping;
-  map.needsUpdate = true;
-  return map;
-}
-
 export async function renderJob(
   doc: Doc,
   c: RenderOptions,
@@ -81,8 +47,10 @@ export async function renderJob(
   end: number,
   signal: AbortSignal,
   report: (s: string) => void,
+  batch?: { cameras: (T.PerspectiveCamera|T.OrthographicCamera)[]; capture:(canvas:HTMLCanvasElement,index:number)=>Promise<void> },
 ) {
-  const frames = renderRange(c, start, end);
+  const range = renderRange(c, start, end);
+  const frames=batch?batch.cameras.map(()=>start):range;
   const out = document.createElement("canvas");
   out.width = c.width;
   out.height = c.height;
@@ -96,10 +64,10 @@ export async function renderJob(
           ? T.ReinhardToneMapping
           : T.LinearToneMapping;
   const cameraObj = doc.objects.find((o) => o.kind === "camera" && (!c.camera || o.id === c.camera));
-  if (!cameraObj) throw Error("Choose an existing scene camera.");
+  if (!batch && !cameraObj) throw Error("Choose an existing scene camera.");
   if (c.sweep) {
     if (c.turntable) throw Error("Disable the fixed Studio sweep for a turntable.");
-    doc = withSweep(doc, c, cameraObj, start);
+    doc = withSweep(doc, c, cameraObj!, start);
   }
   const files: Record<string, Uint8Array> = {};
   let total = 0,
@@ -114,15 +82,15 @@ export async function renderJob(
   let lights: T.Light[] = [];
   try {
     report("Preparing lighting…");
-    scene.environment = await environment(c.environment);
+    scene.environment = await environment(c);
     scene.environmentIntensity = c.power;
     scene.environmentRotation.y = scene.backgroundRotation.y = (c.angle * Math.PI) / 180;
     scene.background = c.transparent ? null : c.sky ? scene.environment : new T.Color(c.background);
     scene.backgroundIntensity = c.power;
     const aspect = c.width / c.height;
-    const cam = c.orthographic
+    const primary = c.orthographic
       ? new T.OrthographicCamera((-aspect * c.span) / 2, (aspect * c.span) / 2, c.span / 2, -c.span / 2, 0.01, 10000)
-      : new T.PerspectiveCamera(cameraObj.fov ?? 45, aspect, 0.01, 10000);
+      : new T.PerspectiveCamera(cameraObj?.fov ?? 45, aspect, 0.01, 10000);
     const byId = new Map(doc.objects.map((o) => [o.id, o]));
     const visible = doc.objects.filter((o) => o.visible && !ancestors(o, byId).some((p) => !p.visible));
     for (const o of visible)
@@ -158,7 +126,8 @@ export async function renderJob(
           m[k] = textures.get(key)!;
         }
       }
-    for (const frame of frames) {
+    for (const [index,frame] of frames.entries()) {
+      const cam=batch?.cameras[index]??primary;
       const samples = c.path ? 1 : c.shutter;
       for (let i = 0; i < samples; i++) {
         signal.throwIfAborted();
@@ -176,8 +145,8 @@ export async function renderJob(
         }
         dynamic.clear();
         const objects = new Map(world.objects.map((o) => [o.id, o]));
-        const shot = objects.get(cameraObj.id)!;
-        new T.Matrix4()
+        const shot = objects.get(cameraObj?.id ?? "") ?? world.objects[0];
+        if(!batch) new T.Matrix4()
           .fromArray(objectMatrixElements(shot, world))
           .decompose(cam.position, cam.quaternion, new T.Vector3());
         if (c.turntable) orbitShot(cam, doc.cursor, (time - start) / frames.length);
@@ -274,7 +243,27 @@ export async function renderJob(
             renderer.shadowMap.type = T.PCFShadowMap;
             pass = studioPass(renderer, c);
           }
-          pass!.render(scene, cam, shot.focus ?? 8, shot.aperture ?? 0);
+          if(c.probe && c.quality!=="low"){
+            const target = new T.WebGLCubeRenderTarget(c.quality==="high"?256:128,{type:T.HalfFloatType,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter});
+            const probe=new T.CubeCamera(.02,10000,target);
+            probe.position.fromArray(doc.cursor);
+            const background=scene.background;
+            const prior:T.Texture|null=scene.environment;
+            const angle=scene.environmentRotation.y;
+            scene.background=prior;
+            try{
+              probe.update(renderer,scene);
+              scene.environment=target.texture;
+              scene.environmentRotation.y=0;
+              scene.environmentIntensity=1;
+              scene.background=background;
+              pass!.render(scene,cam,shot.focus??8,shot.aperture??0);
+            }finally{
+              scene.environment=prior;scene.environmentRotation.y=angle;
+              scene.environmentIntensity=c.power;scene.background=background;
+              target.dispose();
+            }
+          }else pass!.render(scene, cam, shot.focus ?? 8, shot.aperture ?? 0);
           if (!i) ctx.clearRect(0, 0, c.width, c.height);
           ctx.globalCompositeOperation = "lighter";
           ctx.globalAlpha = 1 / samples;
@@ -285,6 +274,7 @@ export async function renderJob(
         });
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
+      if(batch){await batch.capture(out,index);continue;}
       const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/png"));
       if (!blob) throw Error("PNG encoding failed.");
       signal.throwIfAborted();

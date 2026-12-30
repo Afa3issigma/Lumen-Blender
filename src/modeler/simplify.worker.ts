@@ -1,7 +1,8 @@
-import { simplify } from "./simplify";
-self.onmessage = async (e) => {
+import { ready, reduceLevels } from "./simplify";
+self.onmessage = async ({ data }) => {
   try {
-    self.postMessage({ levels: await simplify(e.data.mesh, e.data.ratios) });
+    await ready;
+    self.postMessage(reduceLevels(data.mesh, data.ratios, data.materials));
   } catch (err) {
     self.postMessage({ error: String(err) });
   }

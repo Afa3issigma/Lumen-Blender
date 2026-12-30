@@ -15,7 +15,7 @@ export async function execute(data: {
         "use strict";
         const queue = [];
         const lumen = {folders: ${JSON.stringify(data.folders ?? [])},objects: ${JSON.stringify(data.objects)}};
-        for (const op of [...${JSON.stringify(folderMethods.map(([key]) => key))},"loft","sweep","delete","uv","texture","mergeMeshes","clip","camera","light","modifier","boolean","parent","group","pivot","origin","finish","material","select","bevel","extrude","subdivide","duplicate","exportGLB","generate","color","keyframe","primitive","mesh","move","rotate","scale","rename","vertices","log"]) {
+        for (const op of [...${JSON.stringify(folderMethods.map(([key]) => key))},"renderViews","environment","generateLODs","useLOD","loft","sweep","delete","uv","texture","mergeMeshes","clip","camera","light","modifier","boolean","parent","group","pivot","origin","finish","material","select","bevel","extrude","subdivide","duplicate","exportGLB","generate","color","keyframe","primitive","mesh","move","rotate","scale","rename","vertices","log"]) {
           lumen[op] = (...args) => {
             const caller = new Error().stack.split("\\n")[1] || "";
             const line = Number(/eval.js:(\\d+)/.exec(caller)?.[1]);

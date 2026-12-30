@@ -1,3 +1,4 @@
+import { presets } from "./environment";
 import { angles, frameShot } from "./presentation";
 import { rigs, studioRig } from "./lighting";
 import { useState, useRef, useEffect } from "react";
@@ -250,6 +251,19 @@ export function Studio() {
         </div>
         <div className="lm-block">
           <b>Environment</b>
+          <label className="lm-row">Lighting
+            <select className="lm-field" value={config.environment?"custom":config.preset} onChange={e=>set({preset:e.target.value,environment:""})}>
+              {config.environment && <option value="custom">Imported HDR</option>}
+              {presets.map(v=><option key={v}>{v}</option>)}
+            </select>
+          </label>
+          <label className="lm-row">Reflection quality
+            <select className="lm-field" value={config.quality} onChange={e=>set({quality:e.target.value})}>
+              {["low","balanced","high"].map(v=><option key={v}>{v}</option>)}
+            </select>
+          </label>
+          {config.quality!=="low" ? toggle("probe","Local probe at cursor") : <p>Low uses a smaller sky map and skips the probe.</p>}
+          {config.probe && config.quality!=="low" && <p>WebGL renders capture nearby objects at the 3D cursor. Place it outside the model.</p>}
           <label className="lm-chip">
             {config.environment ? "Replace HDR" : "Load HDR or EXR"}
             <input

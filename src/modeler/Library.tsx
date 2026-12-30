@@ -6,7 +6,7 @@ import {
   insertAsset,
   mergeMaterials,
   duplicateMaterials,
-  installLevels,
+  installLevels,useLOD,
   lodSource,
   type Asset,
 } from "./studioCore";
@@ -140,9 +140,14 @@ export function Library() {
 
 function Optimize({ o }: { o: SceneObject }) {
   const s = useLumen(),
+    [report,showReport]=useState<string[]>([]),
     [ratio, change] = useState(0.5),
     [busy, wait] = useState(false),
     [size, resize] = useState(1024);
+  const [comparison,show]=useState("");
+  const task=useRef<AbortController|null>(null);
+  useEffect(()=>()=>{if(comparison)URL.revokeObjectURL(comparison);},[comparison]);
+  useEffect(()=>()=>task.current?.abort(),[]);
   const worker = useRef<Worker | null>(null);
   useEffect(() => () => worker.current?.terminate(), []);
   function generate(ratios: number[]) {
@@ -169,12 +174,14 @@ function Optimize({ o }: { o: SceneObject }) {
           s.setError("Scene changed. Try again.");
           return;
         }
+        showReport(e.data.warnings);
+        if(!e.data.levels.length)return;
         s.editDoc(
           (doc) => installLevels(doc, o, e.data.levels),
-          "Created " + e.data.levels.length + " hidden LOD copies. Show them in Outliner.",
+          "Created " + e.data.levels.length + " hidden LOD copies. Compare below.",
         );
       };
-      w.postMessage({ mesh, ratios });
+      w.postMessage({ mesh, ratios,materials:o.faceMaterials });
     } catch (e) {
       s.setError(String(e));
     }
@@ -230,6 +237,30 @@ function Optimize({ o }: { o: SceneObject }) {
           ? "Reducing…"
           : "Creates hidden, editable versions of the evaluated mesh. Boundaries and UV seams can limit reduction."}
       </p>
+      {busy && <button className="lm-chip" onClick={()=>{worker.current?.terminate();task.current?.abort();wait(false);}}>Cancel</button>}
+      {report.map((line,i)=><p key={i}>{line}</p>)}
+      {s.doc.objects.some(x=>x.metadata?.lumenLODSource===o.id)&&<>
+        <button className="lm-chip" onClick={()=>s.editDoc(d=>useLOD(d,o,0),"Original visible.")}>Show original</button>
+        <button className="lm-chip" disabled={busy} onClick={async()=>{
+          const controller=new AbortController();
+          task.current=controller;wait(true);
+          try{
+            const {compareLevels}=await import("./previews");
+            const image=await compareLevels(s.doc,o.id,controller.signal,s.setStatus);
+            if(!controller.signal.aborted)show(URL.createObjectURL(image));
+          }catch(err){if(!controller.signal.aborted)s.setError(String(err));}
+          finally{if(task.current===controller)wait(false);}
+        }}>Compare levels</button>
+        {comparison&&<a href={comparison} download="comparison.png"><img style={{width:"100%"}} alt="Download level comparison" src={comparison}/></a>}
+        <p>Choose a level to preview and export it in place of the original.</p>
+        {s.doc.objects.filter(x=>x.metadata?.lumenLODSource===o.id).map(x=>{
+          const n=s.doc.geometries[x.geometryId!].mesh.faces.reduce((sum,f)=>sum+f.length-2,0);
+          const before=Number(x.metadata?.lumenBefore);
+          return <button key={x.id} className={"lm-chip"+(x.visible?" on":"")} onClick={()=>s.editDoc(d=>useLOD(d,o,Number(x.metadata!.lumenLevel)),x.name+" visible.")}>
+            {x.name} · {before} → {n} tris ({(100*n/before).toFixed(1)}%)
+          </button>
+        })}
+      </>}
       {m?.mapUrl && !m.useNodes && (
         <>
           <select

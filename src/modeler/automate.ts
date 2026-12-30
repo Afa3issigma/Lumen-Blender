@@ -1,3 +1,7 @@
+import {reduceLevels,ready} from "./simplify";
+import {lodSource,installLevels,useLOD} from "./studioCore";
+import {setEnvironment} from "./environment";
+import type {Views} from "./previews";
 import { buildSurface } from "./surfaces";
 import { removeObject, assignUV, assignTexture } from "./scriptAssets";
 import {folderMethods, folderCommands} from "./scriptFolders";
@@ -19,6 +23,10 @@ import { uid, type Doc, type Vec3, type PrimitiveSpec } from "./types";
 
 export const methods = [
   ...folderMethods,
+  ["renderViews","renderViews({views, width, height, format, background, selection, turntable, contactSheet, antialias, compareLOD}) — preview ZIP"],
+  ["environment","environment({preset, intensity, rotation, background, quality, probe}) — Studio & rendered lighting"],
+  ["generateLODs","generateLODs(id, {levels:[1,.65,.3,.1]}) — protected source, hidden copies"],
+  ["useLOD","useLOD(id, level) — show one variant, 0 restores original"],
   ["curve","curve({points, closed, resolution}) — reusable Bézier descriptor"],
   ["loft","loft([profiles], {name, resolution, smooth, capped, generateUVs}) — editable mesh becomes $last"],
   ["sweep","sweep(profile, path, {name, twist, capped}) — XY profile, twist in radians"],
@@ -140,10 +148,15 @@ export function scriptObjects(source:Doc, selected:string[]=[]){
   });
 }
 
+export async function runCommands(source:Doc,commands:unknown){
+ if(Array.isArray(commands)&&commands.some(c=>c?.[0]==="generateLODs"))await ready;
+ return applyCommands(source,commands);
+}
 export function applyCommands(source: Doc, commands: unknown) {
   if (!Array.isArray(commands) || commands.length > 1000) throw Error("Maximum 1,000 commands per run.");
   const doc = structuredClone(source);
-  const log: string[] = [];
+  const log: string[] = [], warnings:string[]=[];
+  let previews:Views|undefined;
   let total = 0;
   let edited = false;
   let selection: Selection | undefined;
@@ -163,6 +176,25 @@ export function applyCommands(source: Doc, commands: unknown) {
     if (!Array.isArray(command)) throw Error("Invalid command.");
     const [op, a, b, c, d] = command;
     try {
+      if(op==="renderViews"){
+        if(previews || !a || Array.isArray(a)||typeof a!=="object")throw Error("Use one renderViews options object per run.");
+        previews={...a};
+        if(a.compareLOD!==undefined){
+          const source=resolve(a.compareLOD);
+          if(!source)throw Error("Unknown comparison object.");
+          previews!.compareLOD=source.id;
+        }
+        if(a.selection){
+          if(!Array.isArray(a.selection))throw Error("Pass object references as an array.");
+          previews!.selection=a.selection.map((ref:unknown)=>{
+            const o=resolve(ref);
+            if(!o?.geometryId)throw Error("Select visible meshes for framing.");
+            return o.id;
+          });
+        }
+        continue;
+      }
+      if(op==="environment"){setEnvironment(doc,a);edited=true;continue;}
       if (op === "exportGLB") {
         download = true;
         continue;
@@ -275,8 +307,25 @@ export function applyCommands(source: Doc, commands: unknown) {
         continue;
       }
       const obj = resolve(a);
+      if(obj && op==="generateLODs"){
+        let mesh;
+        try{mesh=lodSource(doc,obj);}catch(e){
+          warnings.push(obj.name+" skipped: "+(e as Error).message);continue;
+        }
+        const {levels,warnings:limits}=reduceLevels(mesh,b?.levels??[1,.65,.3,.1],obj.faceMaterials);
+        warnings.push(...limits.map(text=>obj.name+": "+text));
+        total+=levels.reduce((n,m)=>n+m.pos.length/3,0);
+        if(total>400000)throw Error("Too many generated vertices.");
+        if(levels.length){
+          const start=doc.objects.length;
+          installLevels(doc,obj,levels);
+          for(const [i,l] of levels.entries())log.push(doc.objects[start+i].name+" · "+l.before+" → "+l.faces.length+" triangles ("+(100*l.faces.length/l.before!).toFixed(1)+"% kept)");
+        }
+        continue;
+      }
       if (!obj || obj.locked) throw Error("Missing or locked object.");
       switch (op) {
+        case "useLOD": useLOD(doc,obj,b);break;
         case "parent": {
           const parent = b === null ? null : resolve(b);
           if (parent === undefined || (c !== undefined && typeof c !== "boolean"))
@@ -329,6 +378,9 @@ export function applyCommands(source: Doc, commands: unknown) {
           if (total > 400000) throw Error("Too many generated vertices.");
           const copy = structuredClone(obj);
           copy.id = uid("obj");
+          if(copy.metadata?.lumenLODSource){
+            for(const field of ["lumenLODSource","lumenLevel","lumenBefore","lumenTarget"])delete copy.metadata[field];
+          }
           copy.geometryId = uid("geo");
           copy.modifiers.forEach((m) => (m.id = uid("mod")));
           copy.name = label(b);
@@ -475,5 +527,5 @@ export function applyCommands(source: Doc, commands: unknown) {
       );
     }
   }
-  return { doc, log, edited, selection, download, pivot, mergedId };
+  return { doc, log, edited, selection, download, pivot, mergedId, previews, warnings };
 }

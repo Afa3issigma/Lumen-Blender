@@ -131,6 +131,7 @@ export function studioPass(r: T.WebGLRenderer, c: RenderOptions) {
   const quad = new FullScreenQuad(shader);
   return {
     render(scene: T.Scene, cam: T.Camera, focus: number, aperture: number) {
+      shader.uniforms.ortho.value = cam instanceof T.OrthographicCamera;
       let count = 0;
       if (c.volume > 0)
         for (const light of scene.children) {

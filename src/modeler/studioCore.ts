@@ -1,3 +1,4 @@
+import type {Level} from "./simplify";
 import { uid, type Doc, type SceneObject, type GeoAsset, type MaterialAsset } from "./types";
 import { sampleObject } from "./anim";
 import { evaluateMesh } from "./evaluate";
@@ -15,6 +16,9 @@ export const defaults = {
   transparent: false,
   background: "#242933",
   environment: "",
+  preset: "studio",
+  quality: "balanced",
+  probe: false,
   sky: false,
   power: 1,
   angle: 0,
@@ -174,20 +178,29 @@ export function mergeMaterials(doc: Doc) {
   doc.materials = doc.materials.filter((m) => !remap.has(m.id));
 }
 export function lodSource(doc: Doc, o: SceneObject) {
-  if (o.faceMaterials) throw Error("LOD reduction needs one finish per mesh.");
+  if(o.locked || o.metadata?.lumenLODSource)throw Error("Choose the unlocked original mesh.");
+  if(o.body || o.armatureId || o.modifiers.some(m=>m.enabled && m.targetId))throw Error("Detach physics, rig or live targets first.");
+  if(o.geometryId && doc.geometries[o.geometryId]?.mesh.mask?.some(Boolean))throw Error("Clear sculpt masks before reduction.");
   if (!o.geometryId || o.skin || o.jointBinding || o.cache || o.shapes?.length)
     throw Error("Select an unrigged mesh without shape keys or simulation caches.");
-  return evaluateMesh(o, doc);
+  const mesh=evaluateMesh(o,doc);
+  const base=doc.geometries[o.geometryId].mesh;
+  if(base.uvs&&!mesh.uvs)throw Error("A modifier removes UVs. Apply and unwrap first.");
+  if(o.faceMaterials && mesh.faces.length!==base.faces.length)throw Error("Topology changes would invalidate face finishes.");
+  return mesh;
 }
-export function installLevels(doc: Doc, source: SceneObject, levels: PolyMesh[]) {
+export function installLevels(doc: Doc, source: SceneObject, levels: Level[]) {
   if (!levels.length) throw Error("No safe reduction found. Try a denser mesh or unwrap fewer seams.");
+  const offset=doc.objects.filter(x=>x.metadata?.lumenLODSource===source.id).reduce((n,x)=>Math.max(n,Number(x.metadata?.lumenLevel)||0),0);
   levels.forEach((mesh, i) => {
     const geometryId = uid("geo");
     doc.geometries[geometryId] = { mesh: cloneMesh(mesh), rev: 1 };
     doc.objects.push({
-      ...source,
+      ...structuredClone(source),
       id: uid("obj"),
-      name: source.name + " · LOD " + (i + 1),
+      name: source.name + " · LOD " + (offset+i+1),
+      faceMaterials:mesh.slots,
+      metadata:{...source.metadata,lumenLODSource:source.id,lumenLevel:offset+i+1,lumenBefore:mesh.before,lumenTarget:mesh.target},
       geometryId,
       modifiers: [],
       primitive: null,
@@ -195,4 +208,12 @@ export function installLevels(doc: Doc, source: SceneObject, levels: PolyMesh[])
       body: undefined,
     });
   });
+}
+
+export function useLOD(doc:Doc,source:SceneObject,index:number){
+ const group=doc.objects.filter(o=>o.id===source.id||o.metadata?.lumenLODSource===source.id);
+ const chosen=index===0?source:group.find(o=>o.metadata?.lumenLevel===index);
+ if(!chosen||!Number.isInteger(index)||group.some(o=>o.locked))throw Error("Choose an available level and unlock the group.");
+ if(index && doc.objects.some(o=>o.parentId===source.id))throw Error("Moving visibility would hide child objects. Export the selected copy separately.");
+ for(const item of group)item.visible=item.id===chosen.id;
 }

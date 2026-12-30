@@ -1,3 +1,5 @@
+import {environment as loadStudioSky} from "./environment";
+import { defaults as studioDefaults } from "./studioCore";
 import {setGroups,slotIds} from "./finishes";
 import { initialBevel, previewBevel } from "./edgeBevel";
 import { createInfiniteGrid } from "./infiniteGrid";
@@ -115,6 +117,8 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     environments.set(preset, target);
     return target.texture;
   }
+  let skyMap:THREE.DataTexture|undefined;
+  let skyKey="";
   const env = previewEnvironment("studio");
   scene.environment = env;
 
@@ -401,7 +405,23 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     hemi.visible = state.shading === "solid" || state.shading === "wire";
     workKey.visible = hemi.visible;
     scene.environment = state.shading === "material" ? previewEnvironment(state.previewLight)
-      : state.shading === "rendered" ? env : null;
+      : state.shading === "rendered" ? skyMap??env : null;
+    const rendered=state.shading==="rendered";
+    const studio={...studioDefaults,...state.doc.settings.studio};
+    const skyId=studio.quality+"/"+studio.preset+"/"+studio.environment;
+    if(rendered && skyId!==skyKey){
+      skyKey=skyId;
+      loadStudioSky(studio).then(tex=>{
+        if(disposed||skyKey!==skyId){tex.dispose();return;}
+        skyMap?.dispose();skyMap=tex;sync();dirty=true;
+      }).catch(err=>{
+        if(!disposed && skyKey===skyId){skyMap?.dispose();skyMap=undefined;dirty=true;useLumen.getState().setError(String(err));}
+      });
+    }
+    scene.environmentIntensity=rendered?studio.power:1;
+    scene.environmentRotation.y=scene.backgroundRotation.y=rendered?studio.angle*Math.PI/180:0;
+    scene.backgroundIntensity=studio.power;
+    scene.background=rendered&&studio.sky&&!studio.transparent?skyMap??null:null;
     renderer.shadowMap.enabled = state.shading === "rendered";
     bloom.enabled = state.shading === "rendered";
     const camObj = state.doc.objects.find((o) => o.kind === "camera");
@@ -1784,6 +1804,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       renderer.dispose();
       marquee.remove();
       lassoSvg.remove();
+      skyMap?.dispose();
       pmrem.dispose();
       for (const target of environments.values()) target.dispose();
       bloom.dispose();bokeh.dispose();output.dispose();composer.dispose();

@@ -23,6 +23,7 @@ export default function Automate({ close }: { close: () => void }) {
   const [seconds, setSeconds] = useState(1.5);
   const [query, setQuery] = useState("");
   const [download, setDownload] = useState<Doc>();
+  const [archive,saveArchive]=useState<Blob>();
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("Staircase");
   const [scripts, setScripts] = useState<Record<string, string>>(() =>
@@ -58,6 +59,7 @@ export default function Automate({ close }: { close: () => void }) {
   }, []);
   function run() {
     setDownload(undefined);
+    saveArchive(undefined);
     const before = useLumen.getState();
     const w = new Worker(new URL("./automate.worker.ts", import.meta.url), { type: "module" });
     worker.current = w;
@@ -71,13 +73,23 @@ export default function Automate({ close }: { close: () => void }) {
       setBusy(false);
       setOutput(text);
     };
-    cancel.current = () => finish("Cancelled. No changes applied.");
+    const task=new AbortController();
+    cancel.current = () => {task.abort();finish("Cancelled. No changes applied.");};
     const timer = window.setTimeout(() => finish("Script timed out. No changes applied."), seconds * 1000 + 6000);
     w.onerror = (e) => finish(e.message || "Could not start the script worker.");
-    w.onmessage = ({ data }) => {
+    w.onmessage = async ({ data }) => {
       if (worker.current !== w) return;
       try {
         if (data.error) throw Error(data.error);
+        let zip:Blob|undefined;
+        if(data.previews){
+          clearTimeout(timer);
+          setOutput("Preparing previews…");
+          const {renderViews}=await import("./previews");
+          const bytes=await renderViews(data.doc,data.previews,task.signal,text=>{if(worker.current===w)setOutput(text);});
+          if(worker.current!==w)return;
+          zip=new Blob([bytes as BlobPart],{type:"application/zip"});
+        }
         const now = useLumen.getState();
         if (now.revision !== before.revision || now.doc !== before.doc) throw Error("Scene changed. Run again.");
         const { doc, log, edited, selection, download, pivot, mergedId } = data as ReturnType<typeof applyCommands>;
@@ -109,9 +121,10 @@ export default function Automate({ close }: { close: () => void }) {
                 }
               : {}),
           });
+        if(zip){saveArchive(zip);log.push("Preview ZIP ready.");}
         if (download) setDownload(doc);
         finish(
-          [...log, edited ? "Applied. Undo with Edit → Undo." : selection ? "Selection updated." : "No changes."].join(
+          [...log,...data.warnings, edited ? "Applied. Undo with Edit → Undo." : selection ? "Selection updated." : "No changes."].join(
             "\n",
           ),
         );
@@ -173,6 +186,7 @@ export default function Automate({ close }: { close: () => void }) {
               view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: scripts[key] } });
               setName(key);
               setDownload(undefined);
+    saveArchive(undefined);
             }}
           >
             <option disabled value="">
@@ -223,6 +237,7 @@ export default function Automate({ close }: { close: () => void }) {
                 if (!view) return;
                 view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: code } });
                 setDownload(undefined);
+    saveArchive(undefined);
                 setName(file.name.replace(/\.(js|txt)$/i, ""));
                 setOutput("Loaded for review. Run script applies changes.");
               }}
@@ -243,6 +258,11 @@ export default function Automate({ close }: { close: () => void }) {
               Cancel run
             </button>
           )}
+          {archive && <button className="lm-chip on" onClick={()=>{
+            const a=document.createElement("a");
+            a.href=URL.createObjectURL(archive);a.download="Lumen-previews.zip";a.click();
+            setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+          }}>Download previews</button>}
           {download && (
             <button
               className="lm-chip on"

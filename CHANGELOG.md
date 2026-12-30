@@ -1,5 +1,15 @@
 # Lumen release history
 
+## 4.0.0 Automated previews, mesh optimization and reflections
+
+**Release count** — 3.1.0 used one of the three available interim releases. The other two slots are retired. The 3.x sequence is complete.
+
+- ✅ Render named cameras, standard views, contact sheets and turntables from Automate in the editor or terminal. Headless previews require Chromium with WebGL 2.
+- ✅ Generate editable levels of detail, compare them in Assets → Optimize and choose a level for export. Protected seams and edges can limit reduction. Rigged meshes, morphs and simulations are skipped with a warning.
+- ✅ Adjust environment intensity, rotation, sky visibility and quality. Studio WebGL can sample nearby objects with a local probe at balanced or high quality.
+- ✅ [Reproduce the Ripple HD workflow](AUTOMATE.md#400-production-workflow) with the [editable flask example](examples/ripple-hd.js). Six views, eight orbit frames and one contact sheet rendered with transparency. Shell levels retained 2,744, 1,266 and 500 of 4,224 triangles. The lowest level shows visible faceting. The example exports the middle shell, a 1,318-triangle handle and the original animated stopper. Independent GLB inspection confirmed 2,680 of 5,880 visible triangles, three materials and one animation without warnings.
+- ✅ Passed all 94 tests with `npm test`, plus `npm run typecheck` and `npm run build`. Chromium opened the native project, downloaded previews and switched levels. The CLI ran `examples/finishes.js` on a 2.4.1 project.
+
 ## 3.1.0 Headless Automate and surface modeling
 
 **Release count toward 4.0.0** — 1 of 3 available 3.x slots used after 3.0.0. One more planned for previews, optimization and reflections. Reserve the last slot for a verified blocker only. No known blocker for this milestone.

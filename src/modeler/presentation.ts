@@ -12,7 +12,7 @@ export const angles: Record<string, Vec3> = {
   Overhead: [0, 1, 0.001],
 };
 
-function subject(doc: Doc, frame: number, ids?: string[]) {
+export function subject(doc: Doc, frame: number, ids?: string[]) {
   const world = frameDoc(doc, frame);
   const objects = new Map(world.objects.map((o) => [o.id, o]));
   const box = new Box3(),
@@ -33,7 +33,7 @@ function subject(doc: Doc, frame: number, ids?: string[]) {
   if (box.isEmpty()) throw Error("Choose a visible mesh to frame.");
   const center = box.getCenter(new Vector3());
   const radius = Math.max(0.05, box.getSize(new Vector3()).length() / 2);
-  return { center, radius, floor: box.min.y };
+  return { center, radius, floor: box.min.y, size:box.getSize(new Vector3()) };
 }
 
 function item(kind: SceneObject["kind"], name: string): SceneObject {

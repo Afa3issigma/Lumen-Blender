@@ -77,7 +77,8 @@ async function perform(job: Job) {
         stdio: ["ignore", "ignore", "inherit", "ipc"],
       });
       cancel = () => worker.kill("SIGKILL");
-      const timer = setTimeout(cancel, 60000);
+      const seconds = job.output?.toLowerCase().endsWith(".zip") ? 300 : 60;
+      const timer = setTimeout(cancel, seconds * 1000);
       let response: { ok: boolean; error?: string } | undefined;
       worker.on("message", (data) => {
         response = data as typeof response;
@@ -88,12 +89,13 @@ async function perform(job: Job) {
         cancel = () => {};
         if (cancelled) fail(Error("Cancelled"));
         else if (!response || code !== 0)
-          fail(Error("Job stopped. Check the 60 second deadline and available memory."));
+          fail(Error("Job stopped. Check the " + seconds + " second deadline and available memory."));
         else ok(response);
       });
       worker.send(job);
     });
     if (!result.ok) throw Error(result.error);
+    if (cancelled) throw Error("Cancelled");
     if (job.temp && job.output) await link(job.temp, job.output);
     return result;
   } finally {
