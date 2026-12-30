@@ -1,15 +1,16 @@
+import {folderMethods} from "./scriptFolders";
 import variant from "@jitl/quickjs-singlefile-browser-release-sync";
 import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 
-export async function execute(data: { objects: unknown[]; code: string; timeout?: number }) {
+export async function execute(data: { objects: unknown[]; folders?: unknown[]; code: string; timeout?: number }) {
   const module = await newQuickJSWASMModuleFromVariant(variant);
   const end = performance.now() + Math.min(5000, Math.max(100, data.timeout || 1500));
   const result = module.evalCode(
     `
         "use strict";
         const queue = [];
-        const lumen = {objects: ${JSON.stringify(data.objects)}};
-        for (const op of ["clip","camera","light","modifier","boolean","parent","group","pivot","origin","finish","material","select","bevel","extrude","subdivide","duplicate","exportGLB","generate","color","keyframe","primitive","mesh","move","rotate","scale","rename","vertices","log"]) {
+        const lumen = {folders: ${JSON.stringify(data.folders??[])},objects: ${JSON.stringify(data.objects)}};
+        for (const op of [...${JSON.stringify(folderMethods.map(([key])=>key))},"mergeMeshes","clip","camera","light","modifier","boolean","parent","group","pivot","origin","finish","material","select","bevel","extrude","subdivide","duplicate","exportGLB","generate","color","keyframe","primitive","mesh","move","rotate","scale","rename","vertices","log"]) {
           lumen[op] = (...args) => queue.push([op,...args]);
         }
         const console = {log:lumen.log};

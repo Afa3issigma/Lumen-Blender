@@ -1,5 +1,9 @@
 # Lumen release history
 
+## 2.4.1 Automate for Scene Explorer
+
+- ✅ Seven folder commands and `mergeMeshes` are available in Automate and the batch runner. Browse `lumen.folders` and object membership, visibility and lock flags. [See the commands](AUTOMATE.md#scene-explorer-and-mesh-merging-241) or [try the example](examples/folders.js).
+
 ## 2.4.0 Scene Explorer & Performance
 
 - ✅ **Explorer** replaces the Outliner. Use the folder button to create folders, double-click names to rename, and drag objects or folders to organize them. Drop onto Scene to move to the root. Removing a folder keeps its contents. Older collections become folders when opened.

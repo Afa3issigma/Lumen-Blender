@@ -80,7 +80,7 @@ export default function Automate({ close }: { close: () => void }) {
         if (data.error) throw Error(data.error);
         const now = useLumen.getState();
         if (now.revision !== before.revision || now.doc !== before.doc) throw Error("Scene changed. Run again.");
-        const { doc, log, edited, selection, download, pivot } = data as ReturnType<typeof applyCommands>;
+        const { doc, log, edited, selection, download, pivot, mergedId } = data as ReturnType<typeof applyCommands>;
         if (edited) now.beginChange();
         if (edited || selection)
           useLumen.setState({
@@ -91,6 +91,7 @@ export default function Automate({ close }: { close: () => void }) {
             selVerts: selection?.selVerts ?? [],
             selEdges: selection?.selEdges ?? [],
             selFaces: selection?.selFaces ?? [],
+            ...(mergedId ? {activeId:mergedId, selectedIds:[mergedId], mode:"object" as const, tool:"select" as const, isolated:null} : {}),
             ...(selection
               ? {
                   selectedIds: [selection.id],
@@ -113,9 +114,11 @@ export default function Automate({ close }: { close: () => void }) {
     };
     w.postMessage({
       doc: before.doc,
+      folders: before.doc.folders,
       timeout: seconds * 1000,
       code: editor.current!.state.doc.toString(),
-      objects: before.doc.objects.map(({ id, name, position, kind, geometryId, rotation, scale }) => ({
+      objects: before.doc.objects.map(({ id, name, position, kind, geometryId, rotation, scale, folderId, visible, locked }) => ({
+        folderId: folderId ?? null, visible, locked,
         rotation,
         scale,
         faces: geometryId ? before.doc.geometries[geometryId]?.mesh.faces : undefined,
@@ -259,7 +262,7 @@ export default function Automate({ close }: { close: () => void }) {
           <p>
             Type lumen. for suggestions. Each object includes its original flat vertices. Faces use zero-based indices.
             Commands apply in order after the script finishes. Use <code>"$last"</code> as the ID of the most recently
-            created object. Generator parameters are count, width, height, detail and seed.
+            created or merged object. Folder commands accept IDs, @name or $lastFolder. Generator parameters are count, width, height, detail and seed.
           </p>
           {methods.map(([k, desc]) => (
             <div key={k}>

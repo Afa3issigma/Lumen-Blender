@@ -133,3 +133,33 @@ npm run automate -- macro.js meshes first.lumen second.lumen --obj
 Each file gets its own scene. No objects are selected in batch mode. Existing output files are protected. Errors are reported per input and cause a nonzero exit code. OBJ writes visible geometry without rigs, materials or animation.
 
 [The motion example](examples/motion.js) uses the default Cube, Sun and Camera. Run it once in a new project. Select Cube, open Animation and switch between Lift and Slide. Keyframes record transforms. Lens and lighting settings remain static.
+
+## Scene Explorer and mesh merging (2.4.1)
+
+[Download the pedestal example](examples/folders.js) or run this in a new project.
+
+```js
+lumen.createFolder("Furniture");
+lumen.createFolder("Tables", "@Furniture");
+lumen.duplicate("@Cube", "Second", [2, 0, 0]);
+lumen.moveToFolder(["@Cube", "@Second"], "$lastFolder");
+lumen.mergeMeshes(["@Cube", "@Second"]);
+lumen.rename("$last", "Table");
+```
+
+Use a folder ID, a unique `"@name"`, or `"$lastFolder"` for the most recently created folder in the current run. Object and folder names are resolved separately. Use IDs for duplicate names. Commands run in order. A failed command rolls back the entire run.
+
+| Command | Effect |
+| --- | --- |
+| `createFolder(name, parent = null)` | Create at the scene root or inside a folder. Names allow 1–100 characters. |
+| `renameFolder(folder, name)` | Rename without changing the folder ID. |
+| `moveFolder(folder, parent)` | Move a subtree. Pass `null` to move to the root. Cycles are rejected. |
+| `moveToFolder(objects, folder)` | Move one object or an array of objects. Pass `null` to return to the root. Transform parents stay intact. |
+| `setFolderVisible(folder, boolean)` | Show or hide current contents, including nested objects. |
+| `setFolderLocked(folder, boolean)` | Lock or unlock current contents, including nested objects. |
+| `removeFolder(folder)` | Keep objects and subfolders by moving them up one level. |
+| `mergeMeshes(objects, active)` | Combine at least two distinct static meshes. The optional active mesh defaults to the first listed. The result becomes `"$last"`. |
+
+The merge follows Ctrl+J rules. It retains the active object's name, transform, folder and smoothing settings. Materials, face assignments, UVs, masks and seams are preserved. It does not weld vertices. Show and unlock the meshes and resolve modifiers, rigging, animation or dependent objects first.
+
+`lumen.folders` lists starting folder records with `id`, `name` and `parentId`. Each entry in `lumen.objects` also exposes `folderId` (null at the root), `visible` and `locked`. These snapshots reflect the start of the run. Use command references for objects and folders created during the script.

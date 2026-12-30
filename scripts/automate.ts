@@ -16,7 +16,8 @@ await mkdir(destination, { recursive: true });
 for (const input of inputs) {
   try {
     const source = parseProject(await readFile(input, "utf8"));
-    const objects = source.objects.map(({ id, name, position, kind, geometryId, rotation, scale }) => ({
+    const objects = source.objects.map(({ id, name, position, kind, geometryId, rotation, scale, folderId, visible, locked }) => ({
+        folderId: folderId ?? null, visible, locked,
       rotation,
       scale,
       faces: geometryId ? source.geometries[geometryId].mesh.faces : undefined,
@@ -27,7 +28,7 @@ for (const input of inputs) {
       selected: false,
       vertices: geometryId ? source.geometries[geometryId].mesh.pos : undefined,
     }));
-    const commands = await execute({ objects, code });
+    const commands = await execute({ objects, folders:source.folders, code });
     const { doc, log } = applyCommands(source, commands);
     const target = join(destination, basename(input, extname(input)));
     const obj = args.includes("--obj");

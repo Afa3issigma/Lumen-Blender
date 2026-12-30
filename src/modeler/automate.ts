@@ -1,3 +1,5 @@
+import {folderMethods, folderCommands} from "./scriptFolders";
+import {mergeMeshes} from "./merge";
 import {newClip} from "./motion";
 import {configureShot} from "./lighting";
 import { stack } from "./scriptStack";
@@ -14,6 +16,9 @@ import { meshFromSpec, defaultSpec } from "./primitives";
 import { uid, type Doc, type Vec3, type PrimitiveSpec } from "./types";
 
 export const methods = [
+  ...folderMethods,
+  ["folders","folders — starting folder list with id, name and parentId"],
+  ["mergeMeshes","mergeMeshes(objects, active = first) — combine static meshes into $last"],
   ["modifier", "modifier(id, action, typeOrIndex, settings) — add, set, move, remove, apply"],
   ["boolean", "boolean(id, target, operation) — add a live Boolean"],
   ["parent", "parent(id, targetOrNull, keepWorld = true)"],
@@ -44,7 +49,7 @@ export const methods = [
   ["scale", "scale(id, [x,y,z])"],
   ["rename", "rename(id, name)"],
   ["vertices", "vertices(id, flatXYZ) — replace positions, same count"],
-  ["objects", "objects — scene snapshot with id, name, selected and position"],
+  ["objects", "objects — scene snapshot including folderId, visible, locked and selected"],
   ["log", "log(value)"],
 ];
 
@@ -128,14 +133,16 @@ export function applyCommands(source: Doc, commands: unknown) {
   let selection: Selection | undefined;
   let download = false,
     pivot = false;
+  let lastId:string|undefined, mergedId:string|undefined;
   function resolve(ref: unknown) {
     if (typeof ref !== "string") throw Error("Use an object ID, $last or @name.");
-    if (ref === "$last") return doc.objects.length > source.objects.length ? doc.objects.at(-1) : undefined;
+    if (ref === "$last") return doc.objects.find(o=>o.id===lastId);
     if (!ref.startsWith("@")) return doc.objects.find((o) => o.id === ref);
     const matches = doc.objects.filter((o) => o.name === ref.slice(1));
     if (matches.length !== 1) throw Error("Expected one object named " + ref.slice(1));
     return matches[0];
   }
+  const runFolder=folderCommands(doc,resolve);
   for (const [index, command] of commands.entries()) {
     if (!Array.isArray(command)) throw Error("Invalid command.");
     const [op, a, b, c, d] = command;
@@ -149,6 +156,24 @@ export function applyCommands(source: Doc, commands: unknown) {
         continue;
       }
       if (op !== "select") edited = true;
+      if (folderMethods.some(([key])=>key===op)) {
+        runFolder(op,a,b);
+        continue;
+      }
+      if (op === "mergeMeshes") {
+        if (!Array.isArray(a) || a.length<2) throw Error("Choose at least two meshes.");
+        const ids=a.map(ref=>{
+          const o=resolve(ref);
+          if(!o?.geometryId)throw Error("Expected a mesh for "+String(ref));
+          return o.id;
+        });
+        const active=b===undefined?ids[0]:resolve(b)?.id;
+        if(!active||!ids.includes(active))throw Error("The active mesh must be in the merge list.");
+        if(new Set(ids).size!==ids.length)throw Error("Choose distinct meshes.");
+        lastId=mergedId=mergeMeshes(doc,ids,active);
+        selection=undefined;
+        continue;
+      }
       if (op === "generate") {
         if (typeof a !== "string" || !Object.hasOwn(recipes, a)) throw Error("Unknown generator.");
         const kind = a as Kind;
@@ -166,6 +191,7 @@ export function applyCommands(source: Doc, commands: unknown) {
         made.modifiers[0].recipe = recipe;
         made.position = vector(d ?? doc.cursor);
         doc.objects.push(made);
+        lastId=made.id;
         continue;
       }
       if (op === "primitive" || op === "mesh") {
@@ -197,6 +223,7 @@ export function applyCommands(source: Doc, commands: unknown) {
           keyframes: [],
           materialId: doc.materials[0]?.id,
         });
+        lastId=doc.objects.at(-1)!.id;
         continue;
       }
       if (op === "pivot") {
@@ -223,6 +250,7 @@ export function applyCommands(source: Doc, commands: unknown) {
           modifiers: [],
           keyframes: [],
         });
+        lastId=id;
         for (const member of members) {
           if (!member) throw Error("Missing group member.");
           reparent(doc, member, id, c ?? true);
@@ -278,6 +306,7 @@ export function applyCommands(source: Doc, commands: unknown) {
           if (c !== undefined) copy.position = vector(c);
           doc.geometries[copy.geometryId] = structuredClone(geo);
           doc.objects.push(copy);
+          lastId=copy.id;
           break;
         }
         case "material": {
@@ -410,11 +439,11 @@ export function applyCommands(source: Doc, commands: unknown) {
     } catch (e) {
       const target =
         doc.objects.find((o) => o.id === a)?.name ??
-        (a === "$last" ? doc.objects.at(-1)?.name : typeof a === "string" ? a : "");
+        (a === "$last" ? resolve("$last")?.name : typeof a === "string" ? a : "");
       throw Error(
         "Command " + (index + 1) + " · " + op + (target ? " · " + target : "") + " — " + (e as Error).message,
       );
     }
   }
-  return { doc, log, edited, selection, download, pivot };
+  return { doc, log, edited, selection, download, pivot, mergedId };
 }
