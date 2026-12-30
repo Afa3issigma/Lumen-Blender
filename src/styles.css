@@ -410,3 +410,16 @@
 .trialbar button:last-child{color:white;background:#26725c}
 .lm .done{color:#99dc93}
 .dimension{pointer-events:none;position:absolute;transform:translate(-50%,-50%);font:11px monospace;padding:3px 6px;color:#b9faff;border:1px solid #4a8991;border-radius:3px;background:#142528ed;white-space:nowrap}
+
+.lm-bevel {
+  position: absolute; top: 10px; left: 10px; z-index: 5;
+  display: grid; gap: 8px; width: min(242px, 90%); max-height: 90%; overflow: auto;
+  padding: 12px; background: #262626f5; border: 1px solid #515151;
+  border-radius: 6px; box-shadow: 0 4px 14px #0005;
+}
+.lm-bevel b, .lm-bevel [role=alert] { color: #ffd29d; }
+.lm-bevel label { text-transform: capitalize; display: grid; grid-template-columns: 64px 1fr auto; align-items: center; gap: 6px; }
+.lm-bevel input { width: 100%; min-width: 0; accent-color: var(--color-primary); }
+.lm-bevel output { min-width: 3ch; text-align: right; }
+.lm-bevel span { color: var(--color-muted); }
+.lm-automate input.lm-field { flex: 1 1 135px; min-width: 0; width: auto; }

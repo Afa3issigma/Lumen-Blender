@@ -1,3 +1,4 @@
+import { initialBevel, previewBevel } from "./edgeBevel";
 import { createInfiniteGrid } from "./infiniteGrid";
 import {dimensionOverlay} from "./guides";
 import {motionView} from "./motionView";
@@ -41,6 +42,7 @@ type Entry = {
   mesh: THREE.Mesh;
   edges: THREE.LineSegments;
   pickRev: string;
+  bevel?: PolyMesh;
   evalKey?: string;
   evalPoly?: PolyMesh;
   helper?: THREE.Object3D;
@@ -477,9 +479,12 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
         }
         poly = entry.evalPoly ?? asset.mesh;
       }
+      const bevel = obj.id===state.activeId ? previewBevel(state)?.mesh : undefined;
+      if (bevel) poly=bevel;
       const ao = state.shading === "rendered";
       const rev = `${state.mode}|${evalKey}|${obj.smooth}|${state.shading}|${state.showTopology}`;
-      if (entry.pickRev !== rev) {
+      if (entry.pickRev !== rev || entry.bevel !== bevel) {
+        entry.bevel=bevel;
         fillGeometry(entry.mesh.geometry, {...poly,normalWeight:obj.normalWeight}, obj.smooth || state.shading !== "solid", ao);
         entry.mesh.userData.triFace = entry.mesh.geometry.userData.triFace;
         entry.edges.geometry.dispose();
@@ -611,7 +616,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
 
   let overlaySig = "";
   function syncOverlay(state: LumenState) {
-    const sig = `${state.isolated?.join(",")}|${state.mode}|${state.showTopology}|${state.elem}|${state.activeId}|${state.revision}|${state.selFaces.join(".")}|${state.selVerts.join(".")}|${state.selEdges.join(";")}`;
+    const sig = `${!!previewBevel(state)?.mesh}|${state.isolated?.join(",")}|${state.mode}|${state.showTopology}|${state.elem}|${state.activeId}|${state.revision}|${state.selFaces.join(".")}|${state.selVerts.join(".")}|${state.selEdges.join(";")}`;
     if (sig === overlaySig) return;
     overlaySig = sig;
     while (overlay.children.length) {
@@ -620,7 +625,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       if (child instanceof THREE.LineSegments || child instanceof THREE.Points) child.material.dispose();
       child.geometry?.dispose?.();
     }
-    if (state.mode !== "edit" && !state.showTopology) return;
+    if (previewBevel(state)?.mesh || (state.mode !== "edit" && !state.showTopology)) return;
     const obj = state.doc.objects.find((o) => o.id === state.activeId && o.kind === "mesh");
     if (!obj?.geometryId) return;
     const poly = state.doc.geometries[obj.geometryId]?.mesh;
@@ -913,6 +918,13 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     const poly = state.doc.objects.find((o) => o.id === id)?.geometryId;
     const mesh = poly ? state.doc.geometries[poly].mesh : null;
     const fi = faceOf(hit);
+    if (mesh && fi >= mesh.faces.length && previewBevel(state)?.mesh && state.activeId === id) {
+      // Preview strips follow the base faces in selection order.
+      const segments = state.bevelSettings?.segments ?? initialBevel.segments;
+      const strip = Math.floor((fi - mesh.faces.length) / segments);
+      state.setElementSelection({edges: state.selEdges.filter((_,i)=>additive ? i!==strip : i===strip)});
+      return;
+    }
     if (!mesh || fi < 0 || !mesh.faces[fi]) return;
     if (state.elem === "face") {
       const next = additive ? Array.from(new Set([...state.selFaces, fi])) : [fi];
@@ -1431,9 +1443,6 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
           state.applyKnife([a.x, a.y, a.z], [normal.x, normal.y, normal.z]);
           knifePoint = null;
         }
-      } else if (state.mode === "edit" && state.tool === "bevel") {
-        selectFromHit(hit, ev.shiftKey);
-        state.applyBevel(0.1);
       } else if (state.mode === "edit" && state.tool === "merge") {
         selectFromHit(hit, true);
       } else if (!stroke) {

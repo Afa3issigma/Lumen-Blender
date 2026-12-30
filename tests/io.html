@@ -48,5 +48,18 @@ for (const binary of [true,false]) {
   ctx.drawImage(img,0,0);
   check(ctx.getImageData(0,0,1,1).data[0]===255 && ctx.getImageData(0,1,1,1).data[2]===255,"texture orientation");
 }
+// An inactive color or strength must never turn the material into a light.
+for(const [emission,emissionIntensity,expected] of [["#ffffff",0,false],["#000000",3,false],["#ff8020",3,true]]){
+  const test={...doc,objects:[obj],materials:[{...mat,emission,emissionIntensity}]};
+  for(const binary of [true,false]){
+    await exportGLTF(test,binary);
+    const bytes=await (await fetch(url)).arrayBuffer();
+    const json=JSON.parse(new TextDecoder().decode(binary?bytes.slice(20,20+new DataView(bytes).getUint32(12,true)):bytes));
+    const m=json.materials[0],key="KHR_materials_emissive_strength";
+    check(Boolean(json.extensionsUsed?.includes(key))===expected,"emission declaration");
+    check(expected?m.extensions[key].emissiveStrength===3 && m.emissiveFactor[0]===1:
+      !m.extensions?.[key] && !m.emissiveFactor?.some(Boolean),"emissive factor and strength");
+  }
+}
 document.body.textContent="Passed";
 </script>

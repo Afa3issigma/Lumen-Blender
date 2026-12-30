@@ -1,3 +1,6 @@
+import { bevelEdges, initialBevel, type Edge } from "./edgeBevel";
+import { catmullClark, extrudeFaces, edgeKey, edgeList } from "./mesh";
+import type { MaterialAsset, Elem } from "./types";
 import { recipes, addGenerated, generate, type Kind } from "./generator";
 import { upsertKey } from "./anim";
 import { makeMaterial } from "./materials";
@@ -6,6 +9,16 @@ import { meshFromSpec, defaultSpec } from "./primitives";
 import { uid, type Doc, type Vec3, type PrimitiveSpec } from "./types";
 
 export const methods = [
+  [
+    "material",
+    "material(id, {color, roughness, metalness, opacity, transmission, emission, emissionIntensity, clearcoat, iridescence, ior})",
+  ],
+  ["select", "select(id, 'vert' | 'edge' | 'face', indices) — edges are vertex pairs"],
+  ["bevel", "bevel(id, edges, {width, segments, profile}) — null uses selected edges"],
+  ["extrude", "extrude(id, faces, distance) — null uses selected faces"],
+  ["subdivide", "subdivide(id) — one Catmull-Clark pass"],
+  ["duplicate", "duplicate(id, name, position) — independent mesh becomes $last"],
+  ["exportGLB", "exportGLB() — offer a scene download after a successful run"],
   ["generate", "generate(kind, name, parameters, position) — terrain, skyline, spiral, vessel"],
   ["color", "color(id, '#RRGGBB') — assign an independent material"],
   ["keyframe", "keyframe(id, frame) — record the current transform"],
@@ -30,6 +43,64 @@ function label(value: unknown) {
   return value;
 }
 
+type Selection = { id: string; elem: Elem; selVerts: number[]; selEdges: Edge[]; selFaces: number[] };
+
+function finish(name: string, base: MaterialAsset | undefined, patch: unknown) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch) || !Object.keys(patch).length)
+    throw Error("Supply material properties.");
+  const mat = base ? { ...structuredClone(base), name, id: uid("mat") } : makeMaterial(name);
+  if (mat.useNodes) throw Error("Switch off material nodes before editing surface properties.");
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === "color" || k === "emission") {
+      if (typeof v !== "string" || !/^#[0-9a-f]{6}$/i.test(v)) throw Error("Use #RRGGBB for " + k);
+      mat[k] = v;
+    } else {
+      if (
+        ![
+          "roughness",
+          "metalness",
+          "opacity",
+          "transmission",
+          "emissionIntensity",
+          "clearcoat",
+          "iridescence",
+          "ior",
+        ].includes(k)
+      )
+        throw Error("Unknown material property: " + k);
+      const min = k === "ior" ? 1 : 0,
+        max = k === "ior" ? 2.333 : k === "emissionIntensity" ? 10000 : 1;
+      if (!Number.isFinite(v) || v < min || v > max) throw Error(k + " must be between " + min + " and " + max);
+      Object.assign(mat, { [k]: v });
+    }
+  }
+  return mat;
+}
+
+function selectionFor(mesh: PolyMesh, id: string, elem: Elem, items: unknown): Selection {
+  if (!Array.isArray(items) || !["vert", "edge", "face"].includes(elem))
+    throw Error("Expected vert, edge or face indices.");
+  const result: Selection = { id, elem, selVerts: [], selEdges: [], selFaces: [] };
+  if (elem === "edge") {
+    const available = new Set(edgeList(mesh).map((e) => edgeKey(...e)));
+    for (const pair of items) {
+      if (
+        !Array.isArray(pair) ||
+        pair.length !== 2 ||
+        !pair.every(Number.isInteger) ||
+        !available.delete(edgeKey(pair[0], pair[1]))
+      )
+        throw Error("Expected distinct existing edge pairs.");
+      result.selEdges.push([pair[0], pair[1]]);
+    }
+  } else {
+    const count = elem === "vert" ? mesh.pos.length / 3 : mesh.faces.length;
+    if (!items.every((i) => Number.isInteger(i) && i >= 0 && i < count)) throw Error("Invalid " + elem + " indices.");
+    result[elem === "vert" ? "selVerts" : "selFaces"] = [...new Set(items)];
+  }
+  return result;
+}
+
 // Validate the entire transaction on a private copy before exposing any edits.
 export function applyCommands(source: Doc, commands: unknown) {
   if (!Array.isArray(commands) || commands.length > 1000) throw Error("Maximum 1,000 commands per run.");
@@ -37,118 +108,219 @@ export function applyCommands(source: Doc, commands: unknown) {
   const log: string[] = [];
   let total = 0;
   let edited = false;
-  for (const command of commands) {
+  let selection: Selection | undefined;
+  let download = false;
+  for (const [index, command] of commands.entries()) {
     if (!Array.isArray(command)) throw Error("Invalid command.");
     const [op, a, b, c, d] = command;
-    if (op === "log") {
-      log.push(JSON.stringify(a).slice(0, 2000));
-      continue;
-    }
-    edited = true;
-    if (op === "generate") {
-      if (typeof a !== "string" || !Object.hasOwn(recipes, a)) throw Error("Unknown generator.");
-      const kind = a as Kind;
-      const recipe = { ...recipes[kind], kind };
-      for (const [field, value] of Object.entries(c ?? {})) {
-        if (!Object.hasOwn(recipes[kind], field) || typeof value !== "number" || !Number.isFinite(value))
-          throw Error("Invalid generator parameter.");
-        Object.assign(recipe, { [field]: value });
+    try {
+      if (op === "exportGLB") {
+        download = true;
+        continue;
       }
-      total += generate(recipe).pos.length / 3;
-      if (total > 400000) throw Error("Too many generated vertices.");
-      addGenerated(doc, kind);
-      const made = doc.objects.shift()!;
-      made.name = label(b);
-      made.modifiers[0].recipe = recipe;
-      made.position = vector(d ?? doc.cursor);
-      doc.objects.push(made);
-      continue;
-    }
-    if (op === "primitive" || op === "mesh") {
-      const primitive = op === "primitive";
-      if (primitive && !["cube", "sphere", "plane", "torus", "cone", "capsule", "cylinder", "rounded"].includes(a))
-        throw Error("Unknown primitive.");
-      const spec = primitive ? defaultSpec(a as PrimitiveSpec["type"]) : null;
-      const mesh: PolyMesh = spec ? meshFromSpec(spec) : { pos: b, faces: c };
-      const error = validateMesh(mesh);
-      if (error || !mesh.faces.length) throw Error(error || "Mesh needs faces.");
-      total += mesh.pos.length / 3;
-      if (total > 400000) throw Error("Too many generated vertices.");
-      const geometryId = uid("geo");
-      doc.geometries[geometryId] = { mesh, rev: 1 };
-      doc.objects.push({
-        id: uid("obj"),
-        name: label(primitive ? b : a),
-        position: vector((primitive ? c : d) ?? [0, 0, 0]),
-        kind: "mesh",
-        parentId: null,
-        scale: [1, 1, 1],
-        rotation: [0, 0, 0],
-        geometryId,
-        visible: true,
-        locked: false,
-        smooth: false,
-        primitive: spec,
-        modifiers: [],
-        keyframes: [],
-        materialId: doc.materials[0]?.id,
-      });
-      continue;
-    }
-    const obj =
-      a === "$last" && doc.objects.length > source.objects.length
-        ? doc.objects.at(-1)
-        : doc.objects.find((o) => o.id === a);
-    if (!obj || obj.locked) throw Error("Missing or locked object.");
-    switch (op) {
-      case "color": {
-        if (!obj.geometryId || typeof b !== "string" || !/^#[0-9a-f]{6}$/i.test(b))
-          throw Error("Choose a mesh and a hex color.");
-        const mat = makeMaterial(obj.name, { color: b });
-        doc.materials.push(mat);
-        obj.materialId = mat.id;
-        break;
+      if (op === "log") {
+        log.push(JSON.stringify(a).slice(0, 2000));
+        continue;
       }
-      case "keyframe":
-        if (!Number.isInteger(b) || b < 1 || b > 100000) throw Error("Use a positive whole frame up to 100000.");
-        obj.keyframes = upsertKey(obj.keyframes, {
-          frame: b,
-          position: [...obj.position],
-          rotation: [...obj.rotation],
-          scale: [...obj.scale],
+      if (op !== "select") edited = true;
+      if (op === "generate") {
+        if (typeof a !== "string" || !Object.hasOwn(recipes, a)) throw Error("Unknown generator.");
+        const kind = a as Kind;
+        const recipe = { ...recipes[kind], kind };
+        for (const [field, value] of Object.entries(c ?? {})) {
+          if (!Object.hasOwn(recipes[kind], field) || typeof value !== "number" || !Number.isFinite(value))
+            throw Error("Invalid generator parameter.");
+          Object.assign(recipe, { [field]: value });
+        }
+        total += generate(recipe).pos.length / 3;
+        if (total > 400000) throw Error("Too many generated vertices.");
+        addGenerated(doc, kind);
+        const made = doc.objects.shift()!;
+        made.name = label(b);
+        made.modifiers[0].recipe = recipe;
+        made.position = vector(d ?? doc.cursor);
+        doc.objects.push(made);
+        continue;
+      }
+      if (op === "primitive" || op === "mesh") {
+        const primitive = op === "primitive";
+        if (primitive && !["cube", "sphere", "plane", "torus", "cone", "capsule", "cylinder", "rounded"].includes(a))
+          throw Error("Unknown primitive.");
+        const spec = primitive ? defaultSpec(a as PrimitiveSpec["type"]) : null;
+        const mesh: PolyMesh = spec ? meshFromSpec(spec) : { pos: b, faces: c };
+        const error = validateMesh(mesh);
+        if (error || !mesh.faces.length) throw Error(error || "Mesh needs faces.");
+        total += mesh.pos.length / 3;
+        if (total > 400000) throw Error("Too many generated vertices.");
+        const geometryId = uid("geo");
+        doc.geometries[geometryId] = { mesh, rev: 1 };
+        doc.objects.push({
+          id: uid("obj"),
+          name: label(primitive ? b : a),
+          position: vector((primitive ? c : d) ?? [0, 0, 0]),
+          kind: "mesh",
+          parentId: null,
+          scale: [1, 1, 1],
+          rotation: [0, 0, 0],
+          geometryId,
+          visible: true,
+          locked: false,
+          smooth: false,
+          primitive: spec,
+          modifiers: [],
+          keyframes: [],
+          materialId: doc.materials[0]?.id,
         });
-        doc.settings.frameEnd = Math.max(doc.settings.frameEnd, b);
-        break;
-      case "move":
-        obj.position = vector(b);
-        break;
-      case "rotate":
-        obj.rotation = vector(b);
-        break;
-      case "scale":
-        obj.scale = vector(b);
-        break;
-      case "rename":
-        obj.name = label(b);
-        break;
-      case "vertices": {
-        if (obj.cache || obj.modifiers.some((m) => m.recipe))
-          throw Error("Clear the simulation or convert the generator before editing vertices.");
-        const geo = obj.geometryId && doc.geometries[obj.geometryId];
-        if (!geo || !Array.isArray(b) || b.length !== geo.mesh.pos.length || !b.every(Number.isFinite))
-          throw Error("Expected matching vertex positions.");
-        if (geo.detail || geo.layers?.length) throw Error("Commit sculpt detail or merge layers first.");
-        const id = uid("geo");
-        doc.geometries[id] = { mesh: { ...geo.mesh, pos: b }, rev: geo.rev + 1 };
-        if (!doc.objects.some((other) => other !== obj && other.geometryId === obj.geometryId))
-          delete doc.geometries[obj.geometryId!];
-        obj.geometryId = id;
-        obj.primitive = null;
-        break;
+        continue;
       }
-      default:
-        throw Error("Unknown operation.");
+      const obj =
+        a === "$last" && doc.objects.length > source.objects.length
+          ? doc.objects.at(-1)
+          : doc.objects.find((o) => o.id === a);
+      if (!obj || obj.locked) throw Error("Missing or locked object.");
+      switch (op) {
+        case "duplicate": {
+          const geo = obj.geometryId && doc.geometries[obj.geometryId];
+          if (!geo) throw Error("Choose a mesh to duplicate.");
+          total += geo.mesh.pos.length / 3;
+          if (total > 400000) throw Error("Too many generated vertices.");
+          const copy = structuredClone(obj);
+          copy.id = uid("obj");
+          copy.geometryId = uid("geo");
+          copy.modifiers.forEach((m) => (m.id = uid("mod")));
+          copy.name = label(b);
+          if (c !== undefined) copy.position = vector(c);
+          doc.geometries[copy.geometryId] = structuredClone(geo);
+          doc.objects.push(copy);
+          break;
+        }
+        case "material": {
+          if (!obj.geometryId) throw Error("Choose a mesh.");
+          const mat = finish(
+            obj.name,
+            doc.materials.find((m) => m.id === obj.materialId),
+            b,
+          );
+          doc.materials.push(mat);
+          obj.materialId = mat.id;
+          break;
+        }
+        case "select":
+        case "bevel":
+        case "subdivide":
+        case "extrude": {
+          const geo = obj.geometryId && doc.geometries[obj.geometryId];
+          if (!geo) throw Error("Choose a mesh.");
+          const mesh = geo.mesh;
+          if (op === "select") {
+            selection = selectionFor(mesh, obj.id, b, c);
+            break;
+          }
+          if (
+            obj.cache ||
+            obj.shapes?.length ||
+            obj.skin ||
+            obj.jointBinding ||
+            geo.detail ||
+            geo.layers?.length ||
+            obj.modifiers.some((m) => m.recipe)
+          )
+            throw Error("Convert generators and clear bindings, shape keys, caches and sculpt detail first.");
+          const active = selection?.id === obj.id ? selection : undefined;
+          let result: PolyMesh;
+          if (op === "bevel") {
+            if (
+              c !== undefined &&
+              (!c ||
+                typeof c !== "object" ||
+                Array.isArray(c) ||
+                Object.keys(c).some((k) => !Object.hasOwn(initialBevel, k)))
+            )
+              throw Error("Expected width, segments and profile.");
+            result = bevelEdges(mesh, b ?? active?.selEdges ?? [], { ...initialBevel, ...c });
+          } else {
+            if (mesh.uvs || mesh.seams?.length || mesh.mask)
+              throw Error("This operation requires a mesh without UVs, seams or masks.");
+            if (op === "subdivide") {
+              if (mesh.faces.reduce((n, f) => n + f.length, 0) > 400000)
+                throw Error("Subdivision exceeds the geometry budget.");
+              result = catmullClark(mesh);
+            } else {
+              const faces = selectionFor(mesh, obj.id, "face", b ?? active?.selFaces).selFaces;
+              if (!faces.length || !Number.isFinite(c) || !c)
+                throw Error("Select faces and use a nonzero extrusion distance.");
+              result = extrudeFaces(mesh, faces, c);
+            }
+          }
+          const error = validateMesh(result);
+          if (error) throw Error(error);
+          total += result.pos.length / 3;
+          if (total > 400000) throw Error("Too many generated vertices.");
+          const id = uid("geo");
+          doc.geometries[id] = { mesh: result, rev: geo.rev + 1 };
+          if (!doc.objects.some((other) => other !== obj && other.geometryId === obj.geometryId))
+            delete doc.geometries[obj.geometryId!];
+          obj.geometryId = id;
+          obj.primitive = null;
+          if (active) selection = undefined;
+          break;
+        }
+        case "color": {
+          if (!obj.geometryId || typeof b !== "string" || !/^#[0-9a-f]{6}$/i.test(b))
+            throw Error("Choose a mesh and a hex color.");
+          const mat = makeMaterial(obj.name, { color: b });
+          doc.materials.push(mat);
+          obj.materialId = mat.id;
+          break;
+        }
+        case "keyframe":
+          if (!Number.isInteger(b) || b < 1 || b > 100000) throw Error("Use a positive whole frame up to 100000.");
+          obj.keyframes = upsertKey(obj.keyframes, {
+            frame: b,
+            position: [...obj.position],
+            rotation: [...obj.rotation],
+            scale: [...obj.scale],
+          });
+          doc.settings.frameEnd = Math.max(doc.settings.frameEnd, b);
+          break;
+        case "move":
+          obj.position = vector(b);
+          break;
+        case "rotate":
+          obj.rotation = vector(b);
+          break;
+        case "scale":
+          obj.scale = vector(b);
+          break;
+        case "rename":
+          obj.name = label(b);
+          break;
+        case "vertices": {
+          if (obj.cache || obj.modifiers.some((m) => m.recipe))
+            throw Error("Clear the simulation or convert the generator before editing vertices.");
+          const geo = obj.geometryId && doc.geometries[obj.geometryId];
+          if (!geo || !Array.isArray(b) || b.length !== geo.mesh.pos.length || !b.every(Number.isFinite))
+            throw Error("Expected matching vertex positions.");
+          if (geo.detail || geo.layers?.length) throw Error("Commit sculpt detail or merge layers first.");
+          const id = uid("geo");
+          doc.geometries[id] = { mesh: { ...geo.mesh, pos: b }, rev: geo.rev + 1 };
+          if (!doc.objects.some((other) => other !== obj && other.geometryId === obj.geometryId))
+            delete doc.geometries[obj.geometryId!];
+          obj.geometryId = id;
+          obj.primitive = null;
+          break;
+        }
+        default:
+          throw Error("Unknown operation.");
+      }
+    } catch (e) {
+      const target =
+        doc.objects.find((o) => o.id === a)?.name ??
+        (a === "$last" ? doc.objects.at(-1)?.name : typeof a === "string" ? a : "");
+      throw Error(
+        "Command " + (index + 1) + " · " + op + (target ? " · " + target : "") + " — " + (e as Error).message,
+      );
     }
   }
-  return { doc, log, edited };
+  return { doc, log, edited, selection, download };
 }

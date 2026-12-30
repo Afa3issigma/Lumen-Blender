@@ -1,3 +1,4 @@
+import { BevelPanel } from "./BevelPanel";
 import {Signature,Lessons,TrialBar,RecipeControls} from "./Signature";
 import {startTrial} from "./store";
 import * as THREE from "three";
@@ -153,7 +154,7 @@ function hint(s: { mode: Mode; tool: string; elem: Elem; selectMode: SelectMode;
   if (s.mode === "edit" && s.tool === "inset") return "Drag on a selected face to push a smaller face inside it.";
   if (s.mode === "edit" && s.tool === "loopcut") return "Click an edge on a four-sided face to slice a loop through the shape.";
   if (s.mode === "edit" && s.tool === "knife") return "Click two points. The cut follows your view.";
-  if (s.mode === "edit" && s.tool === "bevel") return "Bevel chamfers every edge of the active object. It is not limited to one edge.";
+  if (s.mode === "edit" && s.tool === "bevel") return "Shift-click edges to adjust selection. Apply the preview or press Esc to cancel.";
   if (s.mode === "sculpt") return `Drag on the surface with the ${s.brush} brush. Radius and strength are on the right. Symmetry mirrors strokes along the selected axis.`;
   if (s.mode === "material") return "Pick a preset or edit color, roughness, metal, and glow. Rendered view shows glass and light best.";
   return "Choose a tool on the left. The status bar explains the last action.";
@@ -282,6 +283,7 @@ export function ModelerApp() {
       if (e.shiftKey && key === "a") st.patchUi({ modal: "add" });
       if (key === "escape") {
         setMenuOpen(null);
+        if(st.tool==="bevel") st.patchUi({tool:"select"});
         st.patchUi({ paletteOpen: false, menu: null, modal: null });
       }
     };
@@ -394,7 +396,7 @@ export function ModelerApp() {
             <Fragment>
               <Tool icon={<Box size={16} />} label="Extrude" on={s.tool === "extrude"} onClick={() => s.patchUi({ tool: "extrude", elem: "face" })} show={s.beginner} />
               <Tool icon={<Square size={16} />} label="Inset" on={s.tool === "inset"} onClick={() => s.patchUi({ tool: "inset", elem: "face" })} show={s.beginner} />
-              <Tool icon={<Diamond />} label="Bevel" on={s.tool === "bevel"} onClick={() => s.patchUi({ tool: "bevel" })} show={s.beginner} />
+              <Tool icon={<Diamond />} label="Bevel" on={s.tool === "bevel"} onClick={() => s.patchUi({ tool: "bevel", elem: "edge" })} show={s.beginner} />
               <Tool icon={<Grid3x3 size={16} />} label="Loop" on={s.tool === "loopcut"} onClick={() => s.patchUi({ tool: "loopcut" })} show={s.beginner} />
               <Tool icon={<Scissors size={16} />} label="Knife" on={s.tool === "knife"} onClick={() => s.patchUi({ tool: "knife" })} show={s.beginner} />
             </Fragment>
@@ -437,6 +439,7 @@ export function ModelerApp() {
           <div className="lm-view">
             <canvas ref={canvasRef} className="lm-canvas" />
             {s.trial&&<TrialBar/>}
+            {s.mode==="edit" && s.tool==="bevel" && s.elem==="edge" && <BevelPanel/>}
             <div className="lm-hint">
               <b>{s.mode} · {s.mode === "sculpt" ? s.brush : s.tool}.</b> {hint(s)}
             </div>
@@ -750,6 +753,7 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             <button type="button" className="lm-mini" onClick={() => s.applyExtrude(0.4)}>Extrude 0.4</button>
             <button type="button" className="lm-mini" onClick={() => s.applyInset(0.15)}>Inset</button>
+            <button type="button" className="lm-mini" onClick={() => s.patchUi({tool:"bevel",elem:"edge"})}>Bevel selected</button>
             <button type="button" className="lm-mini" onClick={() => s.applyBevel(0.1)}>Bevel all</button>
             <button type="button" className="lm-mini" onClick={s.applyMerge}>Merge verts</button>
             <button type="button" className="lm-mini" onClick={() => s.applyWeld(0.001)}>Weld</button>
@@ -1013,7 +1017,7 @@ function LearnPanel() {
       <p>5. Select the object, press the keyframe button, move it, keyframe again, then play.</p>
       <p>Box and lasso are on the view header. The corner gizmo and numpad 1 / 3 / 7 set front, side, and top. Ortho is the Ortho button or numpad 5. Vertex snap is the Vert button.</p>
       <h3>Limits, stated plainly</h3>
-      <p className="lm-muted">This is not Blender. There is no .blend import. FBX is geometry-only and may drop skins. Booleans need closed, overlapping solids. Enable dynamic topology to refine the sculpt surface. The node editor is a small color / noise / mix graph, not Cycles. Area lights do not cast shadows. Save a .lumen project to keep native rig controls. GLB and glTF export skeletons as joint trees. Ambient occlusion is vertex-based, not screen-space, and shows in Rendered view as darker creases. Bevel is the whole object, not one edge.</p>
+      <p className="lm-muted">This is not Blender. There is no .blend import. FBX is geometry-only and may drop skins. Booleans need closed, overlapping solids. Enable dynamic topology to refine the sculpt surface. The node editor is a small color / noise / mix graph, not Cycles. Area lights do not cast shadows. Save a .lumen project to keep native rig controls. GLB and glTF export skeletons as joint trees. Ambient occlusion is vertex-based, not screen-space, and shows in Rendered view as darker creases. Use Bevel in Edge mode for selected edges, or Bevel all for the entire mesh.</p>
       <button type="button" className="lm-chip" onClick={() => s.patchUi({ modal: "shortcuts" })}><Keyboard size={14} /> Shortcuts</button>
       <label className="lm-row"><input type="checkbox" checked={s.blenderKeys} onChange={(e) => s.patchUi({ blenderKeys: e.target.checked })} /> Blender-like keys (G R S E Tab)</label>
       <label className="lm-row"><input type="checkbox" checked={s.showTopology} onChange={(e) => s.patchUi({ showTopology: e.target.checked })} /> Show ngon edges</label>
@@ -1140,6 +1144,7 @@ function buildCommands(view: RefObject<ViewportApi | null>) {
     { id: "frame", label: "Frame selection", run: () => view.current?.frameSelection() },
     { id: "undo", label: "Undo", run: () => useLumen.getState().undo() },
     { id: "extrude", label: "Extrude selected faces", run: () => useLumen.getState().applyExtrude(0.4) },
+    { id:"edge-bevel", label:"Bevel selected edges", run:()=>useLumen.getState().patchUi({tool:"bevel",mode:"edit",elem:"edge"}) },
     { id: "bevel", label: "Bevel object", run: () => useLumen.getState().applyBevel(0.1) },
     { id: "subdiv", label: "Subdivide", run: () => useLumen.getState().applySubdiv() },
     { id: "render", label: "Rendered view", run: () => useLumen.getState().patchUi({ shading: "rendered" }) },

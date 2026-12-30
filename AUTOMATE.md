@@ -30,12 +30,50 @@ lumen.keyframe("$last", 25);
 
 Recipes accept optional numeric overrides for `width`, `height`, `detail`, `count` and `seed`. Use positive dimensions, detail from 1 to 16 and a whole count from 3 to 64 (32 maximum for skylines). Omit position to use the cursor. Convert the recipe to a mesh before editing its generated vertices.
 
+## Selected edges and finishes in 2.1
+
+Import [finishes.js](examples/finishes.js) in Automate and press **Run script**. Choose **Download scene GLB** for the visible meshes in the completed scene. The button uses a snapshot of the successful run. Undo removes both objects in one step. A saved download is independent of undo.
+
+```js
+lumen.primitive("cube", "Satin", [3, 0, 0]);
+lumen.select("$last", "edge", [
+  [0, 1],
+  [1, 2],
+]);
+lumen.bevel("$last", null, { width: 0.2, segments: 4, profile: 0.7 });
+lumen.material("$last", { color: "#637d97", roughness: 0.4, metalness: 0.8 });
+lumen.duplicate("$last", "Glow", [6, 0, 0]);
+lumen.material("$last", { emission: "#ff8844", emissionIntensity: 3, metalness: 0 });
+lumen.exportGLB();
+```
+
+Use zero-based vertex pairs for edges. Pass an explicit array to `bevel` or use `null` after `select` in the same run. Width measures local distance along adjacent edges. It must be positive and below half the shortest edge touching either endpoint. Each endpoint needs three consistently wound faces meeting at a solid corner, with at most two selected edges. Use 1–16 segments and profile 0–1. One segment gives a straight chamfer. The defaults are 0.1, 3 and 0.5. Existing face UVs are interpolated. Each new strip has its own unit UV rectangle, so repack before baking.
+
+```js
+lumen.primitive("cube", "Raised block", [0, 3, 0]);
+lumen.select("$last", "face", [2]);
+lumen.extrude("$last", null, 0.5);
+lumen.subdivide("$last");
+lumen.select("$last", "vert", [0, 1]);
+```
+
+A final selection opens in Edit mode. Geometry commands clear consumed selections. Use unbound base meshes without simulation caches, shape keys, generators or sculpt detail. Extrusion and subdivision reject UVs, seams and masks to avoid losing them. Script edits to linked meshes create independent geometry.
+
+`material` assigns an independent copy of the current surface. Colors use #RRGGBB. Roughness, metalness, opacity, transmission, clearcoat and iridescence accept 0–1. IOR accepts 1–2.333. Use `emission` with `emissionIntensity` (0–10000). Disable material nodes first. Assigning a second finish to a duplicate leaves the first object's finish intact.
+
 ## API
 
 `lumen.objects` is a snapshot. Each entry exposes `id`, `name`, `kind`, `position`, `rotation`, `scale`, `selected` and optional base mesh `faces` and flat XYZ `vertices`. Positions are local to the parent. Queued changes do not update this snapshot. Editing a linked mesh through `vertices` creates an independent mesh.
 
 | Call | Purpose |
 | --- | --- |
+| `material(id, settings)` | Set surface properties using the fields above |
+| `select(id, kind, indices)` | Select vertices, edges or faces using the kind `vert`, `edge` or `face` |
+| `bevel(id, edges, options)` | Bevel the supplied pairs or the current script edge selection |
+| `extrude(id, faces, distance)` | Extrude a list of face indices or the current script face selection |
+| `subdivide(id)` | Apply one Catmull-Clark pass |
+| `duplicate(id, name, position)` | Copy a mesh with independent geometry, optionally setting local position. The copy becomes `$last` |
+| `exportGLB()` | Request a browser download button for the final scene. Batch output follows the CLI arguments |
 | `generate(kind, name, parameters, position)` | Create a terrain, skyline, vessel or spiral recipe using the lowercase kind |
 | `color(id, hex)` | Assign a new mesh material using a six-digit #RRGGBB color |
 | `keyframe(id, frame)` | Record the current transform at frame 1–100000 and extend the timeline if needed |
@@ -48,7 +86,7 @@ Recipes accept optional numeric overrides for `width`, `height`, `detail`, `coun
 | `rename(id, name)` | Set a nonempty name of at most 128 characters |
 | `log(value)` | Print a JSON value. Also available as `console.log(value)` |
 
-Use synchronous JavaScript. QuickJS runs with a 32 MiB memory limit, a 1.5 second execution deadline, and no browser, file, or network API. Commands and log entries must be JSON-compatible. A run may queue 1,000 entries, generate 400,000 vertices and return 4 million characters. Validation errors discard all edits.
+Use synchronous JavaScript. QuickJS runs with a 32 MiB memory limit, a default 1.5 second execution deadline, and no browser, file, or network API. Commands and log entries must be JSON-compatible. A run may queue 1,000 entries, generate 400,000 vertices and return 4 million characters. Validation errors discard all edits. In the editor, choose a script limit from 0.5 to 5 seconds. **Cancel run** terminates the worker before it commits edits. **Find macros** filters saved names in this browser.
 
 ## Batch processing
 

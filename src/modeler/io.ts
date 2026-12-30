@@ -252,6 +252,12 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[])
       if (material && !seen.has(material)) {
         seen.add(material);
         await attachMaps(material,src,loader);
+        // GLTFExporter writes KHR_materials_emissive_strength whenever
+        // intensity differs from 1. Preserve dark materials as black.
+        if (material.emissiveIntensity === 0 || material.emissive.equals(new THREE.Color(0))) {
+          material.emissive.set(0);
+          material.emissiveIntensity = 1;
+        }
       }
       for (const clip of [{ name: obj.clipName ?? "Timeline", keys: obj.keyframes }, ...(obj.otherClips ?? [])]) {
         const tracks = clips.get(clip.name) ?? [];

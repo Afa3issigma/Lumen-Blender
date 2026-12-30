@@ -30,10 +30,10 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 
 ## Priority 1 — Automation API
 
-- [ ] Set roughness, metalness, opacity, transmission and emission through scripts.
-- [ ] Select vertices, edges and faces programmatically.
+- [x] Set roughness, metalness, opacity, transmission and emission through scripts.
+- [x] Select vertices, edges and faces programmatically.
 - [ ] Add, configure, reorder, disable and apply modifiers.
-- [ ] Script bevels, extrusions and subdivisions.
+- [x] Script bevels, extrusions and subdivisions.
 - [ ] Script Boolean operations with useful error messages.
 - [ ] Duplicate and delete objects.
 - [ ] Parent and group objects with a choice to preserve world transforms.
@@ -42,17 +42,17 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 - [ ] Assign UV coordinates and textures.
 - [ ] Create and name animation clips from scripts.
 - [ ] Support programmatic import and export with explicit file access.
-- [ ] Make execution limits configurable within safe bounds and allow cancellation.
-- [ ] Provide a persistent, searchable script library.
+- [x] Make execution limits configurable within safe bounds and allow cancellation.
+- [x] Provide a persistent, searchable script library.
 - [ ] Report errors with line numbers, failing commands and affected objects.
-- [ ] Support headless modeling and batch export.
+- [x] Support headless modeling and batch export.
 
 **First test** — Run a script that creates a mesh, bevels selected edges, assigns two finishes, duplicates the mesh and exports the result. Verify one Undo removes the successful run. A failed or cancelled run should leave the previous scene intact. Keep existing scripts using $last, lumen.mesh and lumen.color working.
 
 ## Priority 2 — Advanced modeling
 
-- [ ] Bevel individual selected edges.
-- [ ] Adjust bevel width, segment count and profile with a live preview.
+- [x] Bevel individual selected edges.
+- [x] Adjust bevel width, segment count and profile with a live preview.
 - [ ] Add precise loop cuts and edge sliding.
 - [ ] Bridge edge loops with twist and alignment controls.
 - [ ] Edit Bézier curves and their handles.
@@ -121,7 +121,7 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 
 ## Priority 6 — Fixes and compatibility
 
-- [ ] Omit ineffective KHR_materials_emissive_strength settings when emission is zero.
+- [x] Omit ineffective KHR_materials_emissive_strength settings when emission is zero.
 - [ ] Regression-test source animation timing across frame rates alongside Priority 4.
 - [ ] Preserve multiple materials on an imported mesh.
 - [ ] Preserve multiple UV channels.
@@ -165,3 +165,9 @@ Build on existing tools where they already cover part of an idea.
 ## Suggested first development pass
 
 Start with the export warning fix, scriptable material settings and one end-to-end selected-edge bevel workflow. These give a small, testable release that touches automation, modeling and compatibility. Document the API with runnable examples. Report which items were already supported, which changed, which tests passed and what remains open. Keep the rest of this list for subsequent releases.
+
+## 2.1.0 verification
+
+- Ran [finishes.js](examples/finishes.js) in Chromium, downloaded the scene and verified single-step undo. Failed and cancelled runs left the scene intact. Khronos validation of this example returned zero errors and zero warnings. GLB and glTF tests cover zero intensity, black emission and an emitting control.
+- Selected bevels support solid three-face corners with up to two selected edges per corner. Tested each cube edge and adjacent pair, live settings, cancellation, undo, redo and project reload. New UV strips require packing. Extrusion and subdivision require unmasked meshes without UVs or seams.
+- Tested local macro search, worker cancellation and a 0.5-second deadline. The existing CLI processed two .lumen inputs and exported OBJ in a separate run. Browser downloads require a click. Script import, deletion, per-face finishes and source line diagnostics remain open.

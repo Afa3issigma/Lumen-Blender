@@ -62,6 +62,7 @@ export type RightTab = "tools" | "studio" | "scene" | "props" | "material" | "mo
 type Menu = { x: number; y: number; kind: "view" | "outliner" };
 
 export type LumenState = {
+  bevelSettings?: import("./edgeBevel").BevelSettings;
   trial?: LumenState;
   blueprintUnit?:number;
   doc: Doc;

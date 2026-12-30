@@ -1,5 +1,14 @@
 # Lumen release history
 
+## 2.1.0 Selected edges and automation
+
+First of four planned updates toward Creative Suite.
+
+- ✅ Choose **Modeling → Edge**, select edges with Shift-click and choose **Bevel**. Preview width, segments and profile. Apply in one undo step or cancel. **Bevel all** and the existing modifier remain available.
+- ✅ [Automate](AUTOMATE.md) adds element selection, selected bevels, extrusion, subdivision, independent mesh copies, surface settings and a GLB download prompt. Try [the two-finish example](examples/finishes.js). Search saved macros by name, set a script deadline and cancel running work. Script geometry processing now runs in a worker.
+- ✅ GLB and glTF omit ineffective emission strength settings and retain active emission. Tested with black emission, zero strength and an emitting control.
+- Selected bevels support three-face solid corners with up to two selected edges meeting at each corner. Width is local. Strip UVs need packing for baking. Separate objects can have different finishes. Per-face material assignment remains open.
+
 ## 2.0.2 Menu spacing
 
 - ✅ File, Edit, Add, View and Select have larger click targets and clearer hover states. On small screens they share a dedicated row.

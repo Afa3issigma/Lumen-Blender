@@ -3,7 +3,9 @@ import { EditorView, basicSetup } from "codemirror";
 import { javascript } from "@codemirror/lang-javascript";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { autocompletion } from "@codemirror/autocomplete";
-import { applyCommands, methods } from "./automate";
+import { exportGLTF } from "./io";
+import type { Doc } from "./types";
+import { methods, type applyCommands } from "./automate";
 import { useLumen } from "./store";
 
 const example = `// Build a staircase of editable cubes
@@ -17,6 +19,10 @@ export default function Automate({ close }: { close: () => void }) {
   const editor = useRef<EditorView | null>(null);
   const worker = useRef<Worker | null>(null);
   const [output, setOutput] = useState("Ready. A successful run is one undo step.");
+  const cancel = useRef<() => void>(() => {});
+  const [seconds, setSeconds] = useState(1.5);
+  const [query, setQuery] = useState("");
+  const [download, setDownload] = useState<Doc>();
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("Staircase");
   const [scripts, setScripts] = useState<Record<string, string>>(() =>
@@ -43,7 +49,7 @@ export default function Automate({ close }: { close: () => void }) {
     });
     editor.current = view;
     return () => {
-      worker.current?.terminate();
+      cancel.current();
       try {
         localStorage.setItem("lumen.draft", view.state.doc.toString());
       } catch {}
@@ -51,43 +57,62 @@ export default function Automate({ close }: { close: () => void }) {
     };
   }, []);
   function run() {
+    setDownload(undefined);
     const before = useLumen.getState();
     const w = new Worker(new URL("./automate.worker.ts", import.meta.url), { type: "module" });
     worker.current = w;
     setBusy(true);
     setOutput("Running…");
     const finish = (text: string) => {
+      if (worker.current !== w) return;
       clearTimeout(timer);
       w.terminate();
       worker.current = null;
       setBusy(false);
       setOutput(text);
     };
-    const timer = window.setTimeout(() => finish("Script timed out. No changes applied."), 6000);
+    cancel.current = () => finish("Cancelled. No changes applied.");
+    const timer = window.setTimeout(() => finish("Script timed out. No changes applied."), seconds * 1000 + 6000);
     w.onerror = (e) => finish(e.message || "Could not start the script worker.");
     w.onmessage = ({ data }) => {
+      if (worker.current !== w) return;
       try {
         if (data.error) throw Error(data.error);
         const now = useLumen.getState();
         if (now.revision !== before.revision || now.doc !== before.doc) throw Error("Scene changed. Run again.");
-        const { doc, log, edited } = applyCommands(now.doc, data.commands);
-        if (edited) {
-          now.beginChange();
+        const { doc, log, edited, selection, download } = data as ReturnType<typeof applyCommands>;
+        if (edited) now.beginChange();
+        if (edited || selection)
           useLumen.setState({
-            doc,
-            revision: now.revision + 1,
-            status: "Script applied.",
-            selVerts: [],
-            selEdges: [],
-            selFaces: [],
+            ...(edited
+              ? { doc, revision: now.revision + 1, status: "Script applied.", playing: false, preview: false }
+              : {}),
+            selVerts: selection?.selVerts ?? [],
+            selEdges: selection?.selEdges ?? [],
+            selFaces: selection?.selFaces ?? [],
+            ...(selection
+              ? {
+                  selectedIds: [selection.id],
+                  activeId: selection.id,
+                  mode: "edit" as const,
+                  elem: selection.elem,
+                  tool: "select" as const,
+                }
+              : {}),
           });
-        }
-        finish([...log, edited ? "Applied. Undo with Edit → Undo." : "No changes."].join("\n"));
+        if (download) setDownload(doc);
+        finish(
+          [...log, edited ? "Applied. Undo with Edit → Undo." : selection ? "Selection updated." : "No changes."].join(
+            "\n",
+          ),
+        );
       } catch (e) {
         finish(String(e));
       }
     };
     w.postMessage({
+      doc: before.doc,
+      timeout: seconds * 1000,
       code: editor.current!.state.doc.toString(),
       objects: before.doc.objects.map(({ id, name, position, kind, geometryId, rotation, scale }) => ({
         rotation,
@@ -130,6 +155,14 @@ export default function Automate({ close }: { close: () => void }) {
           >
             Save macro
           </button>
+          <input
+            className="lm-field"
+            type="search"
+            placeholder="Find macros"
+            aria-label="Find macros"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
           <select
             aria-label="Load macro"
             className="lm-field"
@@ -139,14 +172,18 @@ export default function Automate({ close }: { close: () => void }) {
               const view = editor.current!;
               view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: scripts[key] } });
               setName(key);
+              setDownload(undefined);
             }}
           >
             <option disabled value="">
               Load macro
             </option>
-            {Object.keys(scripts).map((k) => (
-              <option key={k}>{k}</option>
-            ))}
+            {Object.keys(scripts)
+              .filter((k) => k.toLowerCase().includes(query.toLowerCase()))
+              .sort()
+              .map((k) => (
+                <option key={k}>{k}</option>
+              ))}
           </select>
         </div>
         <div ref={host} />
@@ -185,12 +222,35 @@ export default function Automate({ close }: { close: () => void }) {
                   view = editor.current;
                 if (!view) return;
                 view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: code } });
+                setDownload(undefined);
                 setName(file.name.replace(/\.(js|txt)$/i, ""));
                 setOutput("Loaded for review. Run script applies changes.");
               }}
             />
           </label>
-          JavaScript · 1.5 s execution limit
+          <label>
+            Script limit{" "}
+            <select className="lm-field" value={seconds} onChange={(e) => setSeconds(+e.target.value)} disabled={busy}>
+              {[0.5, 1.5, 3, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n} s
+                </option>
+              ))}
+            </select>
+          </label>
+          {busy && (
+            <button className="lm-chip" onClick={() => cancel.current()}>
+              Cancel run
+            </button>
+          )}
+          {download && (
+            <button
+              className="lm-chip on"
+              onClick={() => exportGLTF(download, true).catch((e) => setOutput(String(e)))}
+            >
+              Download scene GLB
+            </button>
+          )}
         </div>
         <pre role="status">{output}</pre>
         <details>
