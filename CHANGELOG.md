@@ -1,5 +1,9 @@
 # Lumen release history
 
+## 2.3.2 Desktop context menu
+
+- ✅ Suppress the browser menu when a right-click lands on the newly opened Lumen menu or viewport controls.
+
 ## 2.3.1 Desktop viewport
 
 - ✅ A quick right-click opens the menu on release. Holding for 300 ms or moving more than 5 pixels keeps it closed while you pan.

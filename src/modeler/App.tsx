@@ -438,7 +438,9 @@ export function ModelerApp() {
             <button type="button" className={s.timelineOpen ? "on" : ""} onClick={() => s.patchUi({ timelineOpen: !s.timelineOpen,preview:false,playing:false })}>Timeline</button>
             <button type="button" onClick={() => viewRef.current?.frameSelection()}>Frame</button>
           </div>
-          <div className="lm-view">
+          <div className="lm-view" onContextMenuCapture={(e) => {
+            if (!(e.target instanceof Element && e.target.closest("input, textarea, [contenteditable=true]"))) e.preventDefault();
+          }}>
             <canvas ref={canvasRef} className="lm-canvas" />
             {s.trial&&<TrialBar/>}
             {s.mode==="edit" && s.tool==="bevel" && s.elem==="edge" && <BevelPanel/>}
@@ -489,7 +491,8 @@ export function ModelerApp() {
       </footer>
       {s.toast && <div className="lm-toast" onClick={s.dismissToast}>{s.toast}</div>}
       {s.menu && (
-        <div className="lm-menu" style={{ left: s.menu.x, top: s.menu.y }} onMouseLeave={() => s.patchUi({ menu: null })}>
+        // Some browsers dispatch contextmenu after pointerup, over the newly mounted menu.
+        <div className="lm-menu" onContextMenuCapture={(e) => e.preventDefault()} style={{ left: s.menu.x, top: s.menu.y }} onMouseLeave={() => s.patchUi({ menu: null })}>
           <MenuItem label="Frame selection" onClick={() => { viewRef.current?.frameSelection(); s.patchUi({ menu: null }); }} />
           {SHADINGS.map((mode) => (
             <MenuItem key={mode} label={mode[0].toUpperCase() + mode.slice(1)} onClick={() => s.patchUi({ shading: mode, menu: null })} />
