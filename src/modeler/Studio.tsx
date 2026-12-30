@@ -1,3 +1,4 @@
+import { rigs, studioRig } from "./lighting";
 import { useState, useRef, useEffect } from "react";
 import { useLumen } from "./store";
 import { defaults, type RenderOptions } from "./studioCore";
@@ -204,6 +205,22 @@ export function Studio() {
             <input className="lm-field" type="number" value={end} onChange={(e) => last(+e.target.value)} />
           </label>
           <small>Numbered PNGs · {fps} fps · ZIP up to 256 MB. Stay on Studio while rendering.</small>
+        </div>
+        <div className="lm-block">
+          <b>Studio lighting</b>
+          <div className="lm-row">
+            {Object.keys(rigs).map((name) => (
+              <button
+                key={name}
+                className="lm-chip"
+                disabled={busy}
+                onClick={() => s.editDoc((d) => studioRig(d, name), name + " lights aimed at the cursor.")}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+          <small>Creates or updates three area lights around the cursor. Other scene lights stay on.</small>
         </div>
         <div className="lm-block">
           <b>Environment</b>

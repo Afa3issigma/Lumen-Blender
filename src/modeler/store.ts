@@ -949,7 +949,7 @@ export const useLumen = create<LumenState>((set, get) => {
     addKeyframe: () => commit((doc) => {
       const obj = doc.objects.find((o) => o.id === get().activeId);
       if (!obj) throw new Error("Select an object to keyframe.");
-      const frame = Math.round(get().frame);
+      const frame = get().frame;
       const key: Keyframe = { frame, position: [...obj.position], rotation: [...obj.rotation], scale: [...obj.scale] };
       if(obj.shapes?.length) key.shapes=Object.fromEntries(obj.shapes.map(x=>[x.id,x.weight]));
       obj.keyframes = upsertKey(obj.keyframes, key);
@@ -958,7 +958,7 @@ export const useLumen = create<LumenState>((set, get) => {
     deleteKeyframe: (frame, boneId) => commit((doc) => {
       const obj = doc.objects.find((o) => o.id === get().activeId);
       if (!obj) return;
-      const f = frame ?? Math.round(get().frame);
+      const f = frame ?? get().frame;
       obj.keyframes = obj.keyframes.filter(k => k.frame !== f || (boneId !== undefined && k.boneId !== boneId));
     }, "Deleted keyframe."),
     setBoneRotation: (boneId, rotation, transient = false) => {
@@ -982,7 +982,7 @@ export const useLumen = create<LumenState>((set, get) => {
         clip.name=o.clipName ?? "Timeline";
         o.clipName=name;
         [o.keyframes,clip.keys]=[clip.keys,o.keyframes];
-        for(const k of o.keyframes) doc.settings.frameEnd=Math.max(doc.settings.frameEnd,k.frame);
+        for(const k of o.keyframes) doc.settings.frameEnd=Math.max(doc.settings.frameEnd,Math.ceil(k.frame));
       }
     },"Switched animation clip."),
     setFrame: (frame) => set({ frame, preview:true }),

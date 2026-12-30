@@ -1,0 +1,77 @@
+<!doctype html><meta charset="utf-8" />
+<body>
+  Running
+  <script type="module">
+    import * as T from "three";
+    import { exportGLTF, objectsFromGroup, serializeDoc, parseProject, importFile } from "/src/modeler/io.ts";
+    import { sampleObject } from "/src/modeler/anim.ts";
+    import { changeRate } from "/src/modeler/tracks.ts";
+    function check(v, m) {
+      if (!v) throw Error(m);
+    }
+    const root = new T.Group(),
+      box = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial());
+    box.name = "Actor";
+    root.add(box);
+    const clips = [73, 31, 18].map((count, i) => {
+      const times = Float32Array.from({ length: count }, (_, j) => (j * (1.09 + i)) / (count - 1));
+      const values = Array.from(times, (t) =>
+        new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), 3 + t).toArray(),
+      ).flat();
+      const pos = new T.VectorKeyframeTrack(
+        "Actor.position",
+        times,
+        Array.from(times, (t) => [t, 0, 0]).flat(),
+        T.InterpolateDiscrete,
+      );
+      const scale = new T.VectorKeyframeTrack(
+        "Actor.scale",
+        [0, times.at(-1)],
+        [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 2, 2, 2, 0, 0, 0],
+      );
+      return new T.AnimationClip("Take " + i, -1, [
+        new T.QuaternionKeyframeTrack("Actor.quaternion", times, values),
+        pos,
+        scale,
+      ]);
+    });
+    let url;
+    HTMLAnchorElement.prototype.click = function () {
+      url = this.href;
+    };
+    const initial = {
+      ...objectsFromGroup(root, 24, clips),
+      settings: { fps: 24, interp: "smooth", frameStart: 1, frameEnd: 90 },
+      cursor: [0, 0, 0],
+    };
+    for (const fps of [24, 30, 60]) {
+      const doc = parseProject(serializeDoc(initial));
+      changeRate(doc, fps);
+      for (const binary of [true, false]) {
+        const single = binary && fps === 60;
+        await exportGLTF(doc, binary, undefined, single ? "Take 1" : undefined);
+        const blob = await (await fetch(url)).blob();
+        const { objects } = await importFile(new File([blob], binary ? "out.glb" : "out.gltf"), fps);
+        const actor = objects.find((o) => o.name === "Actor");
+        const output = [{ name: actor.clipName, keys: actor.keyframes }, ...actor.otherClips];
+        check(output.length === (single ? 1 : 3), "count");
+        for (const { name, keys } of output) {
+          const clip = clips.find((c) => c.name === name),
+            q = clip.tracks[0];
+          check(keys.length === q.times.length, "samples " + keys.length);
+          keys.forEach((k, i) => {
+            check(Math.fround((k.frame - 1) / fps) === q.times[i], "time");
+            const actual = new T.Quaternion().setFromEuler(new T.Euler(...k.rotation));
+            check(actual.angleTo(new T.Quaternion().fromArray(q.values, i * 4).normalize()) < 1e-5, "pose");
+          });
+          const p = sampleObject({ ...actor, keyframes: keys }, 1 + fps * q.times[1] * 0.5, "smooth");
+          check(p.position[0] === 0, "step");
+          check(Math.abs(p.rotation[2] - (3 + q.times[1] * 0.5)) < 1e-5, "slerp");
+          const middle = sampleObject({ ...actor, keyframes: keys }, 1 + (fps * clip.duration) / 2, "smooth");
+          check(Math.abs(middle.scale[0] - 1.5 - clip.duration / 8) < 1e-5, "cubic");
+        }
+      }
+    }
+    document.body.textContent = "Passed";
+  </script>
+</body>

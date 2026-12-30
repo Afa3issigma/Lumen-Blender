@@ -38,9 +38,9 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 - [ ] Duplicate and delete objects.
 - [x] Parent and group objects with a choice to preserve world transforms.
 - [x] Set origins and custom pivots.
-- [ ] Position cameras and configure lights.
+- [x] Position cameras and configure lights.
 - [ ] Assign UV coordinates and textures.
-- [ ] Create and name animation clips from scripts.
+- [x] Create and name animation clips from scripts.
 - [ ] Support programmatic import and export with explicit file access.
 - [x] Make execution limits configurable within safe bounds and allow cancellation.
 - [x] Provide a persistent, searchable script library.
@@ -70,7 +70,7 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 
 ## Priority 3 — Materials and rendering
 
-- [ ] Add studio lighting presets and adjustable HDRI environments.
+- [x] Add studio lighting presets and adjustable HDRI environments.
 - [x] Assign materials per face.
 - [x] Support clearcoat with independent roughness.
 - [x] Support iridescent and pearlescent finishes.
@@ -80,27 +80,27 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 - [x] Paint directly onto textured meshes.
 - [x] Bake textures and preview the result before export.
 - [ ] Improve reflections and contact shadows.
-- [ ] Make ambient occlusion adjustable.
-- [ ] Add depth of field and bloom.
+- [x] Make ambient occlusion adjustable.
+- [x] Add depth of field and bloom.
 - [ ] Offer high-quality offline rendering.
-- [ ] Render turntables with consistent lighting and framing.
+- [x] Render turntables with consistent lighting and framing.
 
 **First test** — Compare matte paint, polished metal and glass on the same model under two lighting presets. Reopen the project and check export fidelity in an independent viewer. Warn about unsupported effects.
 
 ## Priority 4 — Rigging and animation
 
-- [ ] Preserve source sample times and clip duration unless the user requests resampling.
-- [ ] Create, edit and switch between independent animation clips.
-- [ ] Export individual clips.
-- [ ] Expand inverse kinematics with pole targets and chain controls.
+- [x] Preserve source sample times and clip duration unless the user requests resampling.
+- [x] Create, edit and switch between independent animation clips.
+- [x] Export individual clips.
+- [x] Expand inverse kinematics with pole targets and chain controls.
 - [ ] Improve automatic weights and manual weight painting.
 - [ ] Support bone constraints and joint rotation limits.
 - [ ] Mirror rigs and weights.
-- [ ] Add a graph editor with editable interpolation curves.
-- [ ] Blend animations with adjustable transitions.
+- [x] Add a graph editor with editable interpolation curves.
+- [x] Blend animations with adjustable transitions.
 - [ ] Create reusable pose libraries.
-- [ ] Retarget animations between compatible rigs.
-- [ ] Expand shape keys and animated shape weights.
+- [x] Retarget animations between compatible rigs.
+- [x] Expand shape keys and animated shape weights.
 
 **First test** — Import a model with three clips using different sample rates. Export unchanged at a project setting of 24 fps. Compare source times, rotations, clip lengths and poses. Test a skinned model separately from one animated through rigid parts.
 
@@ -122,7 +122,7 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 ## Priority 6 — Fixes and compatibility
 
 - [x] Omit ineffective KHR_materials_emissive_strength settings when emission is zero.
-- [ ] Regression-test source animation timing across frame rates alongside Priority 4.
+- [x] Regression-test source animation timing across frame rates alongside Priority 4.
 - [x] Preserve multiple materials on an imported mesh.
 - [ ] Preserve multiple UV channels.
 - [ ] Improve FBX skeletal import and identify unsupported data.
@@ -178,3 +178,10 @@ Start with the export warning fix, scriptable material settings and one end-to-e
 - Chromium checks covered face assignment, projected decals, PNG rendering, UV editing, painting, baking and scrolling at 700 px. GLB and glTF round trips retained multiple finishes and physical surface settings. Imported primitives may appear as separate objects. USDZ requires a single material per mesh.
 - Auto retopology produced 1,536 quads for a target of 1,500. It works on closed meshes and can lose thin details. Clear face assignments before topology edits.
 - Existing tools include edge sliding, bridges with automatic alignment and manual twist, Bézier handles, mirror welding, shrinkwrap, Blueprint dimensions, painting and baking. See the [release notes](CHANGELOG.md) for new controls. Unchecked items remain open.
+
+## 2.3.0 verification
+
+- [Rigid playback](tests/timing.html) uses three synthetic clips with 73, 31 and 18 samples. Checked GLB and glTF at 24, 30 and 60 fps, including timestamp equality at float32 precision, rotations, step positions and cubic scale. The 1.09-second clip kept all 73 samples. [Skin tests](tests/skin.html) check a separate 73-sample joint clip through two round trips plus deformed vertices.
+- Ran [motion.js](examples/motion.js) in Chromium, switched from Slide to Lift and exported Lift alone. The downloaded GLB had one named animation, zero Khronos errors and zero warnings. Changing from 24 to 60 fps moved the last graph key from frame 49 to 121, still two seconds.
+- Tested opposite pole directions and an unreachable target. Existing tests cover joint limits, editable easing, overlapping strips, matching-name retargeting and animated shape weights in projects. GLB clip export covers transforms and joints. Morph animation and simulation caches are outside this check.
+- Studio tests confirmed that all three presets reuse the same lights and aim at the cursor. Rendered a Neon still and a three-frame turntable in Chromium with a local Radiance HDR, adjusted sky rotation, strength, ambient occlusion and bloom, and camera depth of field enabled. All three PNGs passed ZIP integrity checks.

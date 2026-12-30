@@ -1,3 +1,4 @@
+import {readSample,cubicTrack,rotationValue} from "./tracks";
 import {setGroups,slotIds} from "./finishes";
 import {exportChannel} from "./anim";
 import { readBinding, validateBinding, exportDocument, skinnedNode } from "./skin";
@@ -239,7 +240,7 @@ export async function export3MF(doc:Doc,selected?:string[]){
  const {printArchive}=await import("./formats")
  download("lumen.3mf",new Blob([printArchive(doc,selected) as BlobPart],{type:"model/3mf"}))
 }
-export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[]) {
+export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[], onlyClip?: string) {
   const root = buildExportRoot(doc, selected, true);
   try {
     const loader = new THREE.TextureLoader();
@@ -267,6 +268,7 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[])
       }
       }
       for (const clip of [{ name: obj.clipName ?? "Timeline", keys: obj.keyframes }, ...(obj.otherClips ?? [])]) {
+        if(onlyClip && clip.name!==onlyClip)continue;
         const tracks = clips.get(clip.name) ?? [];
         clips.set(clip.name, tracks);
         for (const channel of ["position", "rotation", "scale"] as const) {
@@ -283,16 +285,21 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[])
           ) {
             throw Error(obj.name + " has invalid keyframes or frame rate.");
           }
+          if(keys.every(k=>!k.ease&&k.source?.[channel]?.mode==="cubic")){
+            tracks.push(cubicTrack(keys,channel,child.uuid+"."+(channel==="rotation"?"quaternion":channel),doc.settings.fps));
+            continue;
+          }
           const track=exportChannel(keys,channel,doc.settings.interp);
           keys=track.keys;
           const times = keys.map((k) => (k.frame - 1) / doc.settings.fps);
+          if(times.some((t,i)=>i>0 && Math.fround(t)<=Math.fround(times[i-1]))) throw Error(obj.name+" has keys too close together for glTF. Separate them in the timeline.");
           const mode = track.step ? THREE.InterpolateDiscrete : THREE.InterpolateLinear;
           tracks.push(
             channel === "rotation"
               ? new THREE.QuaternionKeyframeTrack(
                   child.uuid + ".quaternion",
                   times,
-                  keys.flatMap((k) => new THREE.Quaternion().setFromEuler(new THREE.Euler(...k.rotation!)).toArray()),
+                  keys.flatMap((k) => rotationValue(k).toArray()),
                   mode,
                 )
               : new THREE.VectorKeyframeTrack(
@@ -305,6 +312,8 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[])
         }
       }
     }
+    if(onlyClip && !clips.get(onlyClip)?.length) throw Error("No exportable transform or joint tracks in "+onlyClip+".");
+    const filename=onlyClip?.replace(/[^a-zA-Z0-9 _.-]/g,"_") || "model";
     const animations = [...clips]
       .filter(([, tracks]) => tracks.length)
       .map(([name, tracks]) => new THREE.AnimationClip(name, -1, tracks));
@@ -313,9 +322,9 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[])
       exporter.parse(root, resolve, reject, { binary, trs: true, animations });
     });
     if (binary && data instanceof ArrayBuffer) {
-      download("model.glb", new Blob([data], { type: "model/gltf-binary" }));
+      download(filename+".glb", new Blob([data], { type: "model/gltf-binary" }));
     } else {
-      download("model.gltf", new Blob([JSON.stringify(data)], { type: "model/gltf+json" }));
+      download(filename+".gltf", new Blob([JSON.stringify(data)], { type: "model/gltf+json" }));
     }
   } finally {
     disposeRoot(root);
@@ -362,7 +371,7 @@ export function objectsFromGroup(
   fps = 24,
   animations: {
     name?: string;
-    tracks?: { name: string; times: ArrayLike<number>; values: ArrayLike<number> }[];
+    tracks?: { name: string; times: ArrayLike<number>; values: ArrayLike<number>;getInterpolation?:()=>number|undefined }[];
   }[] = [],
   includeSkins = true,
 ): { objects: SceneObject[]; geometries: Doc["geometries"]; materials: Doc["materials"] } {
@@ -485,7 +494,7 @@ export function objectsFromGroup(
 
 function keysFromAnimations(
   name: string,
-  animations: { tracks?: { name: string; times: ArrayLike<number>; values: ArrayLike<number> }[] }[],
+  animations: { tracks?: { name: string; times: ArrayLike<number>; values: ArrayLike<number>;getInterpolation?:()=>number|undefined }[] }[],
   fps: number,
 ): Keyframe[] {
   const keys = new Map<number, Keyframe>();
@@ -505,21 +514,10 @@ function keysFromAnimations(
       const stride = track.values.length / track.times.length;
       if (stride !== width && stride !== width * 3) continue;
       for (let i = 0; i < track.times.length; i++) {
-        const frame = Math.max(1, 1 + Math.round(track.times[i] * fps));
+        const frame = 1 + track.times[i] * fps;
         const prev = keys.get(frame) ?? { frame };
         const o = i * stride + (stride === width ? 0 : width);
-        if (channel === "rotation") {
-          const q = new THREE.Quaternion().fromArray(track.values, o).normalize();
-          const e = new THREE.Euler().setFromQuaternion(q);
-          prev.rotation = [e.x, e.y, e.z];
-        }
-        const vec: [number, number, number] = [
-          track.values[o] ?? 0,
-          track.values[o + 1] ?? 0,
-          track.values[o + 2] ?? 0,
-        ];
-        if (channel === "position") prev.position = vec;
-        if (channel === "scale") prev.scale = vec;
+        readSample(prev,channel,track,o,stride===width*3,fps);
         keys.set(frame, prev);
       }
     }

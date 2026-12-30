@@ -1215,7 +1215,7 @@ async function importFiles(files:File[]){
       current.beginChange();
       const doc = current.doc;
       for (const obj of imported.objects) {
-        for (const key of obj.keyframes) doc.settings.frameEnd = Math.max(doc.settings.frameEnd, key.frame);
+        for (const key of obj.keyframes) doc.settings.frameEnd = Math.max(doc.settings.frameEnd, Math.ceil(key.frame));
       }
       Object.assign(doc.geometries, imported.geometries);
       doc.materials.push(...imported.materials);

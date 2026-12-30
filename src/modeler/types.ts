@@ -54,6 +54,7 @@ export type Modifier = {
 };
 
 export type Keyframe = {
+  source?: Partial<Record<import("./tracks").Channel,import("./tracks").SourceSample>>;
   frame: number;
   position?: Vec3;
   rotation?: Vec3;

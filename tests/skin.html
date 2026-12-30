@@ -14,6 +14,8 @@ const arm={...base,id:"arm",kind:"armature",name:"Arm",bones:[
   {id:"b",name:"Tip",parentId:"a",head:[0,1,0],tail:[0,2,0],rotation:[0,0,0]}
 ],keyframes:[{boneId:"b",frame:1,boneRotation:[0,0,0]},{boneId:"b",frame:25,boneRotation:[0,0,Math.PI/2]}]};
 arm.clipName="Bend";arm.otherClips=[{name:"Reverse",keys:[{frame:1,boneId:"b",boneRotation:[0,0,0],ease:[0,0]},{frame:25,boneId:"b",boneRotation:[0,0,-1]}]}];
+const dense=Array.from({length:73},(_,i)=>({boneId:"b",frame:1+24*Math.fround(1.09*i/72),boneRotation:[0,0,i/72],ease:"linear"}));
+arm.otherClips.push({name:"Dense",keys:dense});
 const panel={...base,kind:"mesh",id:"panel",name:"Panel",position:[3,0,0],geometryId:"g",armatureId:"arm",
   skin:[0,0,0.75,1].map(w=>[{boneId:"a",weight:1-w},{boneId:"b",weight:w}])};
 const settings={fps:24,frameStart:1,frameEnd:25,interp:"linear"};
@@ -33,6 +35,8 @@ for(const binary of [true,false]){
     const bone=doc.objects.find(o=>o.name==="Tip");
     check(bone.otherClips?.some(c=>c.name==="Reverse" && c.keys.length===25 && Math.abs(c.keys[12].rotation[2]+.125)<1e-4),"eased secondary bone clip");
     check(bone.keyframes.length===2 && bone.parentId===obj.jointBinding.joints[0],"joint hierarchy and keys");
+    const fast=bone.otherClips.find(c=>c.name==="Dense");
+    check(fast.keys.length===73 && fast.keys.every((k,i)=>Math.abs(k.frame-dense[i].frame)<1e-6 && Math.abs(k.rotation[2]-i/72)<1e-5),"dense joint clip");
     const rest=evaluateMesh(obj,doc,{frame:1});
     const pose=evaluateMesh(obj,doc,{frame:25});
     check(rest.pos.length===15,"UV split");

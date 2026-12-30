@@ -1,3 +1,4 @@
+import { channelMode, interpolateSource, type Channel } from "./tracks";
 import type { Interp, Keyframe, SceneObject, Vec3 } from "./types";
 
 function lerp(a: number, b: number, t: number) {
@@ -43,24 +44,22 @@ export type Pose = {
 
 export function sampleObject(obj: SceneObject, frame: number, interp: Interp, transformOnly = false): Pose {
   const objKeys = obj.keyframes.filter((k) => !k.boneId);
-  const position = sampleChannel(
-    objKeys.filter((k) => k.position).map((k) => ({ frame: k.frame, ease: k.ease, value: k.position! })),
-    frame,
-    interp,
-    lerp3,
-  );
-  const rotation = sampleChannel(
-    objKeys.filter((k) => k.rotation).map((k) => ({ frame: k.frame, ease: k.ease, value: k.rotation! })),
-    frame,
-    interp,
-    lerp3,
-  );
-  const scale = sampleChannel(
-    objKeys.filter((k) => k.scale).map((k) => ({ frame: k.frame, ease: k.ease, value: k.scale! })),
-    frame,
-    interp,
-    lerp3,
-  );
+  function transform(ch: Channel) {
+    let a: Keyframe | undefined, b: Keyframe | undefined;
+    for (const key of objKeys) {
+      if (!key[ch]) continue;
+      if (key.frame <= frame && (!a || key.frame > a.frame)) a = key;
+      if (key.frame > frame && (!b || key.frame < b.frame)) b = key;
+    }
+    if (!a) return b?.[ch];
+    if (!b || frame === a.frame) return a[ch];
+    const mode = channelMode(a, ch, interp);
+    const t = (frame - a.frame) / (b.frame - a.frame);
+    return interpolateSource(a, b, ch, mode === "cubic" ? t : ease(t, mode));
+  }
+  const position = transform("position"),
+    rotation = transform("rotation"),
+    scale = transform("scale");
   const boneRot: Record<string, Vec3> = {};
   if (transformOnly) return { position, rotation, scale, boneRot, shapes: {} };
   const boneIds = new Set(obj.keyframes.filter((k) => k.boneId && k.boneRotation).map((k) => k.boneId!));
@@ -108,8 +107,8 @@ export function limitRotation(rotation: Vec3, limits?: import("./types").Bone["l
 // at the project frame rate, leaving uniformly stepped or linear tracks sparse.
 export function exportChannel(keys: Keyframe[], channel: "position" | "rotation" | "scale", fallback: Interp) {
   const segments = keys.slice(0, -1);
-  if (segments.every((k) => (k.ease ?? fallback) === "constant")) return { keys, step: true };
-  if (segments.every((k) => (k.ease ?? fallback) === "linear")) return { keys, step: false };
+  if (segments.every((k) => channelMode(k, channel, fallback) === "constant")) return { keys, step: true };
+  if (segments.every((k) => channelMode(k, channel, fallback) === "linear")) return { keys, step: false };
   if (keys.at(-1)!.frame - keys[0].frame > 100000) throw Error("Shorten the animation before baking eased tracks.");
   const sampled: Keyframe[] = [];
   for (let i = 0; i < segments.length; i++) {
@@ -117,8 +116,11 @@ export function exportChannel(keys: Keyframe[], channel: "position" | "rotation"
       b = keys[i + 1];
     sampled.push(a);
     for (let f = Math.floor(a.frame) + 1; f < b.frame; f++) {
-      const t = ease((f - a.frame) / (b.frame - a.frame), a.ease ?? fallback);
-      sampled.push({ frame: f, [channel]: lerp3(a[channel]!, b[channel]!, t) });
+      // A fractional imported key may already occupy this float32 time.
+      if (Math.fround(f - 1) === Math.fround(a.frame - 1) || Math.fround(f - 1) === Math.fround(b.frame - 1)) continue;
+      const mode = channelMode(a, channel, fallback);
+      const t = ease((f - a.frame) / (b.frame - a.frame), mode === "cubic" ? "linear" : mode);
+      sampled.push({ frame: f, [channel]: interpolateSource(a, b, channel, t) });
     }
   }
   sampled.push(keys[keys.length - 1]);

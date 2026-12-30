@@ -1,3 +1,5 @@
+import {newClip} from "./motion";
+import {configureShot} from "./lighting";
 import { stack } from "./scriptStack";
 import { reparent, setOrigin } from "./arrangement";
 import { assignFaces } from "./finishes";
@@ -31,6 +33,9 @@ export const methods = [
   ["exportGLB", "exportGLB() — offer a scene download after a successful run"],
   ["generate", "generate(kind, name, parameters, position) — terrain, skyline, spiral, vessel"],
   ["color", "color(id, '#RRGGBB') — assign an independent material"],
+  ["clip","clip(id, name) — start an independent animation"],
+  ["light","light(id, {light, lightColor, lightIntensity, lightAngle, lightDecay, lightDistance, position, rotation})"],
+  ["camera","camera(id, {fov, focus, aperture, position, rotation})"],
   ["keyframe", "keyframe(id, frame) — record the current transform"],
   ["primitive", "primitive(type, name, position)"],
   ["mesh", "mesh(name, flatXYZ, faces, position)"],
@@ -355,6 +360,13 @@ export function applyCommands(source: Doc, commands: unknown) {
           obj.materialId = mat.id;
           break;
         }
+        case "clip":
+          newClip(obj,label(b),[]);
+          break;
+        case "camera":
+        case "light":
+          configureShot(obj,op,b);
+          break;
         case "keyframe":
           if (!Number.isInteger(b) || b < 1 || b > 100000) throw Error("Use a positive whole frame up to 100000.");
           obj.keyframes = upsertKey(obj.keyframes, {

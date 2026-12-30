@@ -1,3 +1,5 @@
+import { changeRate } from "./tracks";
+import { exportGLTF } from "./io";
 import { useEffect, useRef, useState } from "react";
 import { Play, Pause } from "lucide-react";
 import { useLumen } from "./store";
@@ -33,13 +35,15 @@ export function Timeline() {
         }
       });
   }, [s.frame, s.playing, url, s.speed, fps, a]);
-  const seek = (frame: number) =>
-    s.patchUi({ playing: false, preview: true, frame: Math.max(a, Math.min(b, Math.round(frame))) });
+  const seek = (frame: number) => s.patchUi({ playing: false, preview: true, frame: Math.max(a, Math.min(b, frame)) });
   function setting(field: "fps" | "frameEnd", v: number) {
     const value = Math.max(field === "fps" ? 1 : a + 1, Math.min(field === "fps" ? 240 : 100000, Math.round(v)));
     s.editDoc((d) => {
-      d.settings[field] = value;
+      if (field === "fps") changeRate(d, value);
+      else d.settings.frameEnd = value;
     });
+    if (field === "fps" && useLumen.getState().doc.settings.fps === value)
+      s.patchUi({ playing: false, frame: 1 + ((s.frame - 1) * value) / fps });
     if (field === "frameEnd" && value < s.frame) seek(value);
   }
   return (
@@ -57,6 +61,7 @@ export function Timeline() {
         <input
           type="number"
           aria-label="Frame"
+          step="any"
           value={s.frame}
           min={a}
           max={b}
@@ -140,7 +145,23 @@ export function Timeline() {
                 End <input type="number" value={b} onChange={(e) => setting("frameEnd", +e.target.value)} />
               </label>
               <label>
-                fps <input type="number" value={fps} onChange={(e) => setting("fps", +e.target.value)} />
+                fps{" "}
+                <input
+                  aria-label="Playback fps"
+                  title="Keep key times in seconds"
+                  type="number"
+                  min={1}
+                  max={240}
+                  key={fps}
+                  defaultValue={fps}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  onBlur={(e) => {
+                    if (e.target.value) setting("fps", +e.target.value);
+                    e.target.value = String(useLumen.getState().doc.settings.fps);
+                  }}
+                />
               </label>
               <label>
                 Default easing{" "}
@@ -199,7 +220,7 @@ export function Timeline() {
                 <div
                   onClick={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
-                    seek(a + ((b - a) * (e.clientX - rect.left)) / rect.width);
+                    seek(Math.round(a + ((b - a) * (e.clientX - rect.left)) / rect.width));
                   }}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={(e) => {
@@ -269,10 +290,32 @@ function Editor({ o, graph, seek }: { o: SceneObject; graph: boolean; seek: (f: 
       fn(x);
     });
   const active = o.clipName ?? "Timeline";
-  if (!graph)
+  if (!graph) {
+    const frames = new Set<number>();
+    let last = 1;
+    for (const node of s.doc.objects) {
+      const keys =
+        (node.clipName ?? "Timeline") === active
+          ? node.keyframes
+          : node.otherClips?.find((c) => c.name === active)?.keys;
+      for (const k of keys ?? []) {
+        frames.add(k.frame);
+        last = Math.max(last, k.frame);
+      }
+    }
     return (
       <>
         <div className="strip">
+          <strong>
+            {((last - 1) / s.doc.settings.fps).toFixed(3)} s · {frames.size} key times
+          </strong>
+          <button
+            disabled={!frames.size}
+            title="Entire scene with just this named animation"
+            onClick={() => exportGLTF(s.doc, true, undefined, active).catch((e) => s.setError(String(e)))}
+          >
+            Export clip GLB
+          </button>
           <input aria-label="New clip name" value={name} onChange={(e) => rename(e.target.value)} />
           <button onClick={() => edit((x) => newClip(x, name, []))}>New clip</button>
           <button onClick={() => edit((x) => newClip(x, name, x.keyframes))}>Duplicate</button>
@@ -307,11 +350,12 @@ function Editor({ o, graph, seek }: { o: SceneObject; graph: boolean; seek: (f: 
           </div>
         ))}
         <small>
-          Add the active clip as a strip. Later strips fade over earlier ones. Bake to a new name before changing
-          objects.
+          Export includes the whole scene and only tracks named “{active}”. Add the active clip as a strip. Later strips
+          fade over earlier ones. Bake to a new name before changing objects.
         </small>
       </>
     );
+  }
   const bone = o.bones?.find((x) => x.id === channel);
   const field = bone ? "boneRotation" : (channel as "position" | "rotation" | "scale");
   const keys = o.keyframes.filter((k) => k.boneId === bone?.id && k[field]);
@@ -381,6 +425,9 @@ function Editor({ o, graph, seek }: { o: SceneObject; graph: boolean; seek: (f: 
                 <option key={v}>{v}</option>
               ))}
             </select>
+            {!ease && field !== "boneRotation" && key.source?.[field] && (
+              <small>Source · {key.source[field]?.mode}</small>
+            )}
             {Array.isArray(ease) &&
               ease.map((v, i) => (
                 <label key={i}>

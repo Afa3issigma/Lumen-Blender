@@ -178,6 +178,8 @@ function Rig({ o, edit }: Props) {
     [index, select] = useState(0),
     [goal, setGoal] = useState<Vec3>([1, 1, 0]),
     [depth, chain] = useState(2),
+    [usePole, enablePole] = useState(false),
+    [pole, setPole] = useState<Vec3>([0, 0, 1]),
     [name, rename] = useState("Pose 1"),
     [tail, point] = useState<Vec3>([1, 0, 0]);
   const [library, load] = useState<{ name: string; bones: Bone[] }[]>([]);
@@ -206,16 +208,22 @@ function Rig({ o, edit }: Props) {
         Chain{" "}
         <input
           type="number"
-          value={depth}
+          disabled={usePole}
+          value={usePole ? 2 : depth}
           onChange={(e) => chain(Math.max(1, Math.min(32, Math.round(+e.target.value))))}
         />
       </label>
+      <label className="lm-row">
+        <input type="checkbox" checked={usePole} onChange={(e) => enablePole(e.target.checked)} />
+        Two-bone pole target
+      </label>
+      {usePole && <XYZ label="Pole · rig space" v={pole} change={setPole} />}
       <button
         className="lm-chip"
         onClick={() => {
           let distance = 0;
           edit((m) => {
-            distance = solveIK(m.bones!, b.id, goal, depth);
+            distance = solveIK(m.bones!, b.id, goal, usePole ? 2 : depth, usePole ? pole : undefined);
           });
           if (!useLumen.getState().errorText) s.setStatus("IK tip distance " + distance.toFixed(4));
         }}

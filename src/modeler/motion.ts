@@ -19,7 +19,8 @@ export function moveKeys(o: SceneObject, from: number, to: number, copy = false)
   o.keyframes.push(...structuredClone(group).map((k) => ({ ...k, frame: to })));
   o.keyframes.sort((a, b) => a.frame - b.frame);
 }
-export function solveIK(bones: Bone[], id: string, target: Vec3, depth: number) {
+export function solveIK(bones: Bone[], id: string, target: Vec3, depth: number, pole?: Vec3) {
+  if (pole) return solvePole(bones, id, target, depth, pole);
   const goal = new T.Vector3(...target);
   let error = Infinity;
   for (let pass = 0; pass < 36; pass++) {
@@ -266,4 +267,45 @@ export function transferSkin(doc: Doc, source: SceneObject, garment: SceneObject
     garment.skin = weights;
     garment.armatureId = source.armatureId;
   }
+}
+
+// Solve the elbow circle in rig space, then convert each swing to parent space.
+function solvePole(bones: Bone[], id: string, target: Vec3, depth: number, pole: Vec3) {
+  const tip = bones.find((b) => b.id === id),
+    root = bones.find((b) => b.id === tip?.parentId);
+  if (!root || !tip || depth !== 2) throw Error("Select a tip bone with a parent for two-bone IK.");
+  const poses = posedBones(bones),
+    start = new T.Vector3(...poses.get(root.id)!.head);
+  const goal = new T.Vector3(...target),
+    axis = goal.clone().sub(start);
+  const length = (b: Bone) => new T.Vector3(...b.tail).distanceTo(new T.Vector3(...b.head));
+  const a = length(root),
+    b = length(tip);
+  if (Math.min(a, b, axis.length()) < 1e-7) throw Error("Use nonzero bone lengths and a target away from the root.");
+  const d = T.MathUtils.clamp(axis.length(), Math.abs(a - b), a + b);
+  axis.normalize();
+  const bend = new T.Vector3(...pole).sub(start).projectOnPlane(axis);
+  if (bend.lengthSq() < 1e-12) throw Error("Move the pole off the target axis.");
+  const x = (a * a - b * b + d * d) / (2 * d);
+  const elbow = start
+    .clone()
+    .addScaledVector(axis, x)
+    .addScaledVector(bend.normalize(), Math.sqrt(Math.max(0, a * a - x * x)));
+  function aim(bone: Bone, to: T.Vector3) {
+    const all = posedBones(bones),
+      pose = all.get(bone.id)!,
+      head = new T.Vector3(...pose.head);
+    const toward = to.clone().sub(head);
+    if (toward.lengthSq() < 1e-14) return;
+    const swing = new T.Quaternion().setFromUnitVectors(
+      new T.Vector3(...pose.tail).sub(head).normalize(),
+      toward.normalize(),
+    );
+    const parent = bone.parentId ? all.get(bone.parentId)?.orientation : new T.Quaternion();
+    const e = new T.Euler().setFromQuaternion(parent!.clone().invert().multiply(swing).multiply(pose.orientation));
+    bone.rotation = limitRotation([e.x, e.y, e.z], bone.limits);
+  }
+  aim(root, elbow);
+  aim(tip, start.clone().addScaledVector(axis, d));
+  return new T.Vector3(...posedBones(bones).get(id)!.tail).distanceTo(goal);
 }

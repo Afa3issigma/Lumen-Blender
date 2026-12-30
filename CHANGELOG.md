@@ -1,5 +1,14 @@
 # Lumen release history
 
+## 2.3.0 Animation & Studio
+
+- ✅ Imported GLB and glTF transform tracks keep fractional frame times, independent interpolation modes and cubic tangents. Quaternion playback follows the short arc for linear rotation tracks. Changing **Animation → Playback → fps** preserves key times in seconds across clips. Clear simulation caches first.
+- ✅ **Animation → Clips** shows the last key time in seconds and the number of distinct key times. **Export clip GLB** writes scene geometry and only the named animation across objects. The regular GLB and glTF buttons still export all clips. Shape weights and physics caches are outside this export path.
+- ✅ Click a diamond or graph point to edit a fractional key. Dragging a diamond snaps to a whole frame. Custom easing and edited mixed interpolation can require baking on export.
+- ✅ **Rig & poses → Two-bone pole target** controls elbow or knee direction in rig space. The solver respects rotation limits and reports the remaining distance.
+- ✅ **Rendering → Studio lighting** offers Softbox, Golden hour and Neon. Switching presets reuses three editable area lights aimed at the cursor. Existing scene lights stay on.
+- ✅ Automate can configure cameras and lights and create named clips. [Run the motion example](examples/motion.js) in a fresh project.
+
 ## 2.2.0 Modeling & Materials
 
 - ✅ Slim dark scrollbars use Lumen's orange accents on hover and drag in Chromium. Firefox uses thin themed scrollbars. High contrast mode keeps system controls.

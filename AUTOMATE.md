@@ -76,6 +76,9 @@ A final selection opens in Edit mode. Geometry commands clear consumed selection
 | `exportGLB()` | Request a browser download button for the final scene. Batch output follows the CLI arguments |
 | `generate(kind, name, parameters, position)` | Create a terrain, skyline, vessel or spiral recipe using the lowercase kind |
 | `color(id, hex)` | Assign a new mesh material using a six-digit #RRGGBB color |
+| `clip(id, name)` | Save the current action and start an empty, uniquely named clip on this object. Use the same name on other objects for synchronized export. |
+| `camera(id, settings)` | Update an existing camera with position, rotation in radians, fov in degrees, focus or aperture. |
+| `light(id, settings)` | Update an existing light with position, rotation, light (point, spot, area, ambient or directional), lightColor (#RRGGBB), lightIntensity, lightAngle, lightDecay or lightDistance. |
 | `keyframe(id, frame)` | Record the current transform at frame 1–100000 and extend the timeline if needed |
 | `primitive(type, name, position)` | Add a cube, sphere, cylinder, cone, capsule, plane, rounded box (`rounded`) or torus |
 | `mesh(name, xyz, faces, position)` | Create geometry from flat coordinates and arrays of zero-based face indices |
@@ -128,3 +131,5 @@ npm run automate -- macro.js meshes first.lumen second.lumen --obj
 ```
 
 Each file gets its own scene. No objects are selected in batch mode. Existing output files are protected. Errors are reported per input and cause a nonzero exit code. OBJ writes visible geometry without rigs, materials or animation.
+
+[The motion example](examples/motion.js) uses the default Cube, Sun and Camera. Run it once in a new project. Select Cube, open Animation and switch between Lift and Slide. Keyframes record transforms. Lens and lighting settings remain static.
