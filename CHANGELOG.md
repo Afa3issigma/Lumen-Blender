@@ -1,5 +1,9 @@
 # Lumen release history
 
+## 2.3.1 Desktop viewport
+
+- ✅ A quick right-click opens the menu on release. Holding for 300 ms or moving more than 5 pixels keeps it closed while you pan.
+
 ## 2.3.0 Animation & Studio
 
 - ✅ Imported GLB and glTF transform tracks keep fractional frame times, independent interpolation modes and cubic tangents. Quaternion playback follows the short arc for linear rotation tracks. Changing **Animation → Playback → fps** preserves key times in seconds across clips. Clear simulation caches first.

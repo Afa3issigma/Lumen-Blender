@@ -1177,7 +1177,19 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     }
     dirty=true;
   }
+  // Browsers can fire contextmenu on press, before a right-drag pan begins.
+  let rightPress: PointerEvent | null = null;
+  function openViewMenu(ev: MouseEvent) {
+    useLumen.getState().patchUi({ menu: { x: ev.clientX, y: ev.clientY, kind: "view" } });
+  }
+  function checkRightDrag(ev: PointerEvent) {
+    if (rightPress?.pointerId === ev.pointerId &&
+        Math.hypot(ev.clientX - rightPress.clientX, ev.clientY - rightPress.clientY) > 5) {
+      rightPress = null;
+    }
+  }
   function onPointerDown(ev: PointerEvent) {
+    if (ev.pointerType === "mouse") rightPress = ev.button === 2 ? ev : null;
     const bounds=canvas.getBoundingClientRect();
     if(insetSize[0]&&bounds.right-ev.clientX<insetSize[0]+10&&bounds.bottom-ev.clientY<insetSize[1]+10)return;
     if (transform.dragging || transform.axis) return;
@@ -1259,6 +1271,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   }
 
   function onPointerMove(ev: PointerEvent) {
+    checkRightDrag(ev);
     if(weightStroke?.pointer===ev.pointerId){weightDab(pick(ev));return;}
     if(paintStroke?.pointer===ev.pointerId){if(!useLumen.getState().stamp)dab(pick(ev));return;}
     if (navDrag && ev.pointerId === activePointer) {
@@ -1375,6 +1388,12 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   }
 
   function onPointerUp(ev: PointerEvent) {
+    checkRightDrag(ev);
+    if (rightPress?.pointerId === ev.pointerId) {
+      const elapsed = ev.timeStamp - rightPress.timeStamp;
+      rightPress = null;
+      if (ev.type === "pointerup" && ev.button === 2 && elapsed < 300) openViewMenu(ev);
+    }
     if(weightStroke?.pointer===ev.pointerId){
       const {vertices,brush}=weightStroke;weightStroke=undefined;orbit.enabled=true;guides.invalidate();
       const s=useLumen.getState();
@@ -1465,10 +1484,17 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   canvas.addEventListener("pointermove", onPointerMove, true);
   canvas.addEventListener("pointerup", onPointerUp, true);
   canvas.addEventListener("pointercancel",e=>{if(weightStroke)onPointerUp(e);else endPaint(false)},true);
+  function cancelRightPress(ev: PointerEvent) {
+    if (rightPress?.pointerId === ev.pointerId) rightPress = null;
+  }
+  canvas.addEventListener("pointercancel", cancelRightPress);
+  canvas.addEventListener("lostpointercapture", cancelRightPress);
   canvas.addEventListener("contextmenu", (ev) => {
     ev.preventDefault();
-    const state = useLumen.getState();
-    state.patchUi({ menu: { x: ev.clientX, y: ev.clientY, kind: "view" } });
+    // Keep touch, pen, keyboard and Control-click behavior.
+    if (ev.button !== 2 || ("pointerType" in ev && ev.pointerType && ev.pointerType !== "mouse")) {
+      openViewMenu(ev);
+    }
   });
   window.addEventListener("keydown", (ev) => {
     const tag = (ev.target as HTMLElement | null)?.tagName;
