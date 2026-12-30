@@ -38,6 +38,7 @@
 }
 
 .lm {
+  grid-template-columns: minmax(0, 1fr);
   height: 100dvh;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) 22px;
@@ -96,7 +97,16 @@
   background: #232323;
   min-width: 120px;
 }
-.lm-menuwrap { position: relative; z-index: 41; }
+.lm-mainmenus { display: flex; gap: 2px; position: relative; z-index: 41; }
+.lm-menuwrap { position: relative; }
+.lm-menuwrap > button {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 4px;
+  color: var(--color-fg);
+}
+.lm-menuwrap > button:is(:hover, :focus-visible) { background: #414141; }
+.lm-menuwrap > button.on { background: #50402f; color: #ffd29d; }
 .lm-drop {
   position: absolute;
   z-index: 40;
@@ -106,7 +116,13 @@
   box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
   padding: 4px;
 }
-.lm-menuwrap .lm-drop { left: 0; top: 22px; }
+.lm-menuwrap .lm-drop { left: 0; top: 100%; max-height: 75dvh; overflow-y: auto; }
+@media (max-width: 620px) {
+  .lm-mainmenus { order: 1; flex-basis: 100%; }
+  .lm-menuwrap { position: static; flex: 1; }
+  .lm-menuwrap > button { width: 100%; padding: 0 4px; }
+  .lm-menuwrap:nth-child(n+4) .lm-drop { left: auto; right: 0; }
+}
 .lm-dismiss { position: fixed; inset: 0; z-index: 30; }
 .lm-view { position: relative; min-width: 0; min-height: 0; }
 .lm-body {

@@ -309,55 +309,57 @@ export function ModelerApp() {
             <small className="lm-version">v{version}</small>
           </div>
           <input hidden multiple type="file" ref={filesRef} aria-label="Import model and companions" onChange={e=>{void importFiles(Array.from(e.currentTarget.files??[]));e.currentTarget.value=""}}/>
-          <BarMenuButton id="file" label="File" open={menuOpen} onToggle={toggleMenu}>
-            <MenuItem label="Open or import…" onClick={()=>{closeMenu();filesRef.current?.click()}}/>
-            <MenuItem label="New scene" onClick={() => { closeMenu(); if (window.confirm("Start a new scene? The last autosave is still available if this session closes uncleanly.")) s.newScene(); }} />
-            <MenuItem label="Save project" onClick={() => { closeMenu(); saveProject(s.doc); }} />
-            <MenuItem label="Export…" onClick={() => { closeMenu(); s.patchUi({ modal: "export" }); }} />
-            <MenuItem label="Project history…" onClick={() => { closeMenu(); s.patchUi({modal:"library"}); }} />
-            <MenuItem label="Inspect scene…" onClick={() => { closeMenu(); s.patchUi({modal:"inspect"}); }} />
-            <MenuItem label="Automate…" onClick={() => { closeMenu(); s.patchUi({modal:"automate"}); }} />
-            <MenuItem label="Shortcuts" onClick={() => { closeMenu(); s.patchUi({ modal: "shortcuts" }); }} />
-          </BarMenuButton>
-          <BarMenuButton id="edit" label="Edit" open={menuOpen} onToggle={toggleMenu}>
-            <MenuItem label="Undo" onClick={() => { closeMenu(); s.undo(); }} />
-            <MenuItem label="Redo" onClick={() => { closeMenu(); s.redo(); }} />
-            <MenuItem label="Duplicate" onClick={() => { closeMenu(); s.duplicate(false); }} />
-            <MenuItem label="Delete" onClick={() => { closeMenu(); s.deleteSelection(); }} />
-            <MenuItem label="Join" onClick={() => { closeMenu(); s.joinSelected(); }} />
-            <MenuItem label="Select all" onClick={() => { closeMenu(); s.selectAll(); }} />
-          </BarMenuButton>
-          <BarMenuButton id="add" label="Add" open={menuOpen} onToggle={toggleMenu}>
-            {(["cube", "sphere", "cylinder", "cone", "plane", "torus", "capsule", "rounded"] as PrimitiveSpec["type"][]).map((t) => (
-              <MenuItem key={t} label={t[0].toUpperCase() + t.slice(1)} onClick={() => { closeMenu(); s.addPrimitive(t); }} />
-            ))}
-            <MenuItem label="Sun" onClick={() => { closeMenu(); s.addLight("directional"); }} />
-            <MenuItem label="Point light" onClick={() => { closeMenu(); s.addLight("point"); }} />
-            <MenuItem label="Spot light" onClick={() => { closeMenu(); s.addLight("spot"); }} />
-            <MenuItem label="Area light" onClick={() => { closeMenu(); s.addLight("area"); }} />
-            <MenuItem label="Camera" onClick={() => { closeMenu(); s.addCamera(); }} />
-            <MenuItem label="Armature" onClick={() => { closeMenu(); s.addArmature(); }} />
-          </BarMenuButton>
-          <BarMenuButton id="view" label="View" open={menuOpen} onToggle={toggleMenu}>
-            {VIEWS.map((axis) => (
-              <MenuItem key={axis} label={axis[0].toUpperCase() + axis.slice(1)} onClick={() => { closeMenu(); viewRef.current?.setView(axis); }} />
-            ))}
-            <MenuItem label={s.ortho ? "Perspective" : "Orthographic"} onClick={() => { closeMenu(); s.patchUi({ ortho: !s.ortho }); }} />
-            <MenuItem label="Fullscreen viewport" onClick={() => {closeMenu(); document.querySelector(".lm-stage")?.requestFullscreen?.().catch(()=>s.setError("Fullscreen unavailable."));}} />
-            <MenuItem label={s.isolated ? "Exit isolation" : "Isolate selection"} onClick={()=>{closeMenu(); if(s.isolated || s.selectedIds.length) s.patchUi({isolated:s.isolated ? null : [...s.selectedIds]}); else s.setError("Select objects first.");}}/>
-            <MenuItem label="Frame selection" onClick={() => { closeMenu(); viewRef.current?.frameSelection(); }} />
-            {SHADINGS.map((mode) => (
-              <MenuItem key={mode} label={mode[0].toUpperCase() + mode.slice(1)} onClick={() => { closeMenu(); s.patchUi({ shading: mode }); }} />
-            ))}
-            <MenuItem label="Look through camera" onClick={() => { closeMenu(); viewRef.current?.lookThroughActive(); }} />
-          </BarMenuButton>
-          <BarMenuButton id="select" label="Select" open={menuOpen} onToggle={toggleMenu}>
-            <MenuItem label="Click" onClick={() => { closeMenu(); s.patchUi({ tool: "select", selectMode: "click" }); }} />
-            <MenuItem label="Box" onClick={() => { closeMenu(); s.patchUi({ tool: "select", selectMode: "box" }); }} />
-            <MenuItem label="Lasso" onClick={() => { closeMenu(); s.patchUi({ tool: "select", selectMode: "lasso" }); }} />
-            <MenuItem label="All" onClick={() => { closeMenu(); s.selectAll(); }} />
-            <MenuItem label="None" onClick={() => { closeMenu(); s.selectOnly(null); }} />
-          </BarMenuButton>
+          <nav className="lm-mainmenus" aria-label="Main menu">
+            <BarMenuButton id="file" label="File" open={menuOpen} onToggle={toggleMenu}>
+              <MenuItem label="Open or import…" onClick={()=>{closeMenu();filesRef.current?.click()}}/>
+              <MenuItem label="New scene" onClick={() => { closeMenu(); if (window.confirm("Start a new scene? The last autosave is still available if this session closes uncleanly.")) s.newScene(); }} />
+              <MenuItem label="Save project" onClick={() => { closeMenu(); saveProject(s.doc); }} />
+              <MenuItem label="Export…" onClick={() => { closeMenu(); s.patchUi({ modal: "export" }); }} />
+              <MenuItem label="Project history…" onClick={() => { closeMenu(); s.patchUi({modal:"library"}); }} />
+              <MenuItem label="Inspect scene…" onClick={() => { closeMenu(); s.patchUi({modal:"inspect"}); }} />
+              <MenuItem label="Automate…" onClick={() => { closeMenu(); s.patchUi({modal:"automate"}); }} />
+              <MenuItem label="Shortcuts" onClick={() => { closeMenu(); s.patchUi({ modal: "shortcuts" }); }} />
+            </BarMenuButton>
+            <BarMenuButton id="edit" label="Edit" open={menuOpen} onToggle={toggleMenu}>
+              <MenuItem label="Undo" onClick={() => { closeMenu(); s.undo(); }} />
+              <MenuItem label="Redo" onClick={() => { closeMenu(); s.redo(); }} />
+              <MenuItem label="Duplicate" onClick={() => { closeMenu(); s.duplicate(false); }} />
+              <MenuItem label="Delete" onClick={() => { closeMenu(); s.deleteSelection(); }} />
+              <MenuItem label="Join" onClick={() => { closeMenu(); s.joinSelected(); }} />
+              <MenuItem label="Select all" onClick={() => { closeMenu(); s.selectAll(); }} />
+            </BarMenuButton>
+            <BarMenuButton id="add" label="Add" open={menuOpen} onToggle={toggleMenu}>
+              {(["cube", "sphere", "cylinder", "cone", "plane", "torus", "capsule", "rounded"] as PrimitiveSpec["type"][]).map((t) => (
+                <MenuItem key={t} label={t[0].toUpperCase() + t.slice(1)} onClick={() => { closeMenu(); s.addPrimitive(t); }} />
+              ))}
+              <MenuItem label="Sun" onClick={() => { closeMenu(); s.addLight("directional"); }} />
+              <MenuItem label="Point light" onClick={() => { closeMenu(); s.addLight("point"); }} />
+              <MenuItem label="Spot light" onClick={() => { closeMenu(); s.addLight("spot"); }} />
+              <MenuItem label="Area light" onClick={() => { closeMenu(); s.addLight("area"); }} />
+              <MenuItem label="Camera" onClick={() => { closeMenu(); s.addCamera(); }} />
+              <MenuItem label="Armature" onClick={() => { closeMenu(); s.addArmature(); }} />
+            </BarMenuButton>
+            <BarMenuButton id="view" label="View" open={menuOpen} onToggle={toggleMenu}>
+              {VIEWS.map((axis) => (
+                <MenuItem key={axis} label={axis[0].toUpperCase() + axis.slice(1)} onClick={() => { closeMenu(); viewRef.current?.setView(axis); }} />
+              ))}
+              <MenuItem label={s.ortho ? "Perspective" : "Orthographic"} onClick={() => { closeMenu(); s.patchUi({ ortho: !s.ortho }); }} />
+              <MenuItem label="Fullscreen viewport" onClick={() => {closeMenu(); document.querySelector(".lm-stage")?.requestFullscreen?.().catch(()=>s.setError("Fullscreen unavailable."));}} />
+              <MenuItem label={s.isolated ? "Exit isolation" : "Isolate selection"} onClick={()=>{closeMenu(); if(s.isolated || s.selectedIds.length) s.patchUi({isolated:s.isolated ? null : [...s.selectedIds]}); else s.setError("Select objects first.");}}/>
+              <MenuItem label="Frame selection" onClick={() => { closeMenu(); viewRef.current?.frameSelection(); }} />
+              {SHADINGS.map((mode) => (
+                <MenuItem key={mode} label={mode[0].toUpperCase() + mode.slice(1)} onClick={() => { closeMenu(); s.patchUi({ shading: mode }); }} />
+              ))}
+              <MenuItem label="Look through camera" onClick={() => { closeMenu(); viewRef.current?.lookThroughActive(); }} />
+            </BarMenuButton>
+            <BarMenuButton id="select" label="Select" open={menuOpen} onToggle={toggleMenu}>
+              <MenuItem label="Click" onClick={() => { closeMenu(); s.patchUi({ tool: "select", selectMode: "click" }); }} />
+              <MenuItem label="Box" onClick={() => { closeMenu(); s.patchUi({ tool: "select", selectMode: "box" }); }} />
+              <MenuItem label="Lasso" onClick={() => { closeMenu(); s.patchUi({ tool: "select", selectMode: "lasso" }); }} />
+              <MenuItem label="All" onClick={() => { closeMenu(); s.selectAll(); }} />
+              <MenuItem label="None" onClick={() => { closeMenu(); s.selectOnly(null); }} />
+            </BarMenuButton>
+          </nav>
           <div className="lm-spacer" />
           <button type="button" className="lm-search" onClick={() => s.patchUi({ paletteOpen: true })}>
             <Search size={14} />
