@@ -36,7 +36,7 @@ import {
 import { useLumen, type LumenState } from "./store";
 import type { MaterialAsset, SceneObject } from "./types";
 
-export type Stats = { mb:string;fps: number; triangles: number; calls: number };
+export type Stats = { ms:string; mb:string;fps: number; triangles: number; calls: number };
 
 type Entry = {
   group: THREE.Group;
@@ -170,8 +170,8 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   const pointer = new THREE.Vector2();
   let dirty = true;
   let frames = 0;
-  let lastFps = performance.now();
-  let fps = 60;
+  let activeMs = 0;
+  let fps = 60, frameMs=1000/60;
   let gizmoDrag = false;
   let stroke: null | {
     kind: "extrude" | "inset" | "sculpt" | "grab";
@@ -1576,6 +1576,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   renderer.setAnimationLoop((time) => {
     if (disposed) return;
     const state = useLumen.getState();
+    const frameStartTime=previousTime;
     const now = time;
     const dt = Math.max(0, Math.min(0.25, (time - previousTime) / 1000));
     previousTime = time;
@@ -1598,11 +1599,13 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     } else acc = 0;
     const moved = orbit.update();
     if (!dirty && !moved) return;
+    activeMs+=Math.max(0,time-frameStartTime);
     frames++;
-    if (now - lastFps > 500) {
-      fps = Math.round((frames * 1000) / (now - lastFps));
+    if (activeMs > 500) {
+      frameMs=activeMs/frames;
+      fps = Math.round(10000/frameMs)/10;
       frames = 0;
-      lastFps = now;
+      activeMs = 0;
 
     }
     const shot=state.timelineOpen && (state.preview||state.playing) && state.shot
@@ -1627,7 +1630,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     if(rig?.helper)rig.helper.visible=true;
     if(frames===0||lastStatsRevision!==state.revision){
       lastStatsRevision=state.revision;
-      onStats({fps,mb:estimatedMemory(),triangles:renderer.info.render.triangles,calls:renderer.info.render.calls});
+      onStats({fps,ms:frameMs.toFixed(1),mb:estimatedMemory(),triangles:renderer.info.render.triangles,calls:renderer.info.render.calls});
     }
     drawInset(state);
     dirty = false;

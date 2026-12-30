@@ -100,7 +100,7 @@ export function captureAsset(doc: Doc, o: SceneObject, name: string, tags: strin
     otherClips: undefined,
     clipName: undefined,
     body: undefined,
-    collection: undefined,
+    collection: undefined, folderId: undefined,
     parentId: null,
     locked: false,
     visible: true,

@@ -107,15 +107,15 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 ## Priority 5 — Performance and stability
 
 - [ ] Reduce viewport stalls during geometry generation.
-- [ ] Move expensive geometry work to Web Workers where useful.
-- [ ] Make heavy operations cancellable with visible progress.
+- [x] Move expensive geometry work to Web Workers where useful.
+- [x] Make heavy operations cancellable with visible progress.
 - [ ] Instance repeated geometry on the GPU.
 - [ ] Adapt viewport quality without changing final output.
 - [ ] Offer optional WebGPU rendering with a WebGL fallback.
 - [ ] Release unused resources in large projects.
-- [ ] Store incremental undo history where practical.
+- [x] Store incremental undo history where practical.
 - [ ] Generate levels of detail with silhouette preservation.
-- [ ] Extend real-time performance diagnostics with frame time and memory estimates.
+- [x] Extend real-time performance diagnostics with frame time and memory estimates.
 
 **First test** — Benchmark one large mesh and a scene with many repeated objects separately. Record input delay, peak memory and undo time on the same device before and after changes. Check cancellation and scene recovery.
 
@@ -126,25 +126,25 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 - [x] Preserve multiple materials on an imported mesh.
 - [ ] Preserve multiple UV channels.
 - [ ] Improve FBX skeletal import and identify unsupported data.
-- [ ] Avoid unnecessary vertex duplication while retaining UV seams and hard edges.
+- [x] Avoid unnecessary vertex duplication while retaining UV seams and hard edges.
 - [ ] Preserve custom normals.
-- [ ] Expand pre-export validation with actionable data-loss warnings.
+- [x] Expand pre-export validation with actionable data-loss warnings.
 - [ ] Detect intersecting geometry in Inspector.
 - [ ] Flag overlapping surfaces and likely Z-fighting.
-- [ ] Show estimated export vertex counts beside base counts and explain differences.
+- [x] Show estimated export vertex counts beside base counts and explain differences.
 
 **First test** — Export a non-emissive model and a genuinely emissive control. Validate both. Confirm the warning disappears without changing the control’s appearance. Test a second mesh with multiple materials, UV sets and split normals.
 
 ## Priority 7 — Interface
 
 - [ ] Resize and detach panels.
-- [ ] Save and restore custom workspace layouts.
+- [x] Save and restore custom workspace layouts.
 - [ ] Display multiple synchronized viewports.
-- [ ] Add a fullscreen viewport shortcut.
-- [ ] Search and preview materials in a library.
+- [x] Add a fullscreen viewport shortcut.
+- [x] Search and preview materials in a library.
 - [ ] Preview modifier effects before committing edits.
-- [ ] Customize shortcuts and detect conflicts.
-- [ ] Improve object organization, filtering and bulk actions.
+- [x] Customize shortcuts and detect conflicts.
+- [x] Improve object organization, filtering and bulk actions.
 - [ ] Show project thumbnails.
 - [ ] Demonstrate tools interactively.
 - [ ] Adjust interface scaling independently of the viewport.
@@ -185,3 +185,23 @@ Start with the export warning fix, scriptable material settings and one end-to-e
 - Ran [motion.js](examples/motion.js) in Chromium, switched from Slide to Lift and exported Lift alone. The downloaded GLB had one named animation, zero Khronos errors and zero warnings. Changing from 24 to 60 fps moved the last graph key from frame 49 to 121, still two seconds.
 - Tested opposite pole directions and an unreachable target. Existing tests cover joint limits, editable easing, overlapping strips, matching-name retargeting and animated shape weights in projects. GLB clip export covers transforms and joints. Morph animation and simulation caches are outside this check.
 - Studio tests confirmed that all three presets reuse the same lights and aim at the cursor. Rendered a Neon still and a three-frame turntable in Chromium with a local Radiance HDR, adjusted sky rotation, strength, ambient occlusion and bloom, and camera depth of field enabled. All three PNGs passed ZIP integrity checks.
+
+## 2.4.0 verification
+
+- Chromium checks covered nested folder creation, drag-and-drop, filtering, bulk locking and visibility, mesh merging, undo, redo, fullscreen, material assignment and restoring a saved camera-inset layout at a smaller window size. The inset uses a scene camera. Independent split-view navigation and detachable panels remain open.
+- [Explorer tests](tests/explorer24.test.ts) cover legacy projects, folder cycles, linked geometry, negative scale, face materials, UVs, masks, seams, locks, dependency checks and undo after a geometry edit. See the [release notes](CHANGELOG.md) for merge restrictions.
+- [Worker test](tests/jobs.html) cancelled subdivision, discarded a result after changing selection, then subdivided 4,096 faces to 16,384 and undid the operation. Processing stages appear in the status bar. The GLB check reports progress by mesh. Other expensive operations can still run on the main thread.
+- GLB estimates use the indexed geometry builder. Corners share vertices only when topology, normals and UVs agree. The check flags unsupported animation data, hidden parents, UV loss and incompatible skin modifiers. It does not predict every downstream exporter split.
+
+- Chromium also confirmed shortcut conflicts swap bindings. The merged two-cube GLB contained 48 vertices as predicted from 16 base vertices, with zero Khronos errors or warnings.
+
+### Scene history benchmark
+
+Local Node store benchmark on the same machine, four visibility edits and four undos per case. Delay measures the time to a zero-delay timer scheduled before the edit. Memory is peak process RSS, including runtime overhead. These figures exclude drawing and browser input handling.
+
+| Scene | Version | Mean timer delay | Mean undo | Peak RSS |
+|---|---|---:|---:|---:|
+| 61,440 quads in one mesh | 2.3.3 | 453.84 ms | 280.58 ms | 312 MiB |
+| 61,440 quads in one mesh | 2.4.0 | 4.25 ms | 0.12 ms | 184 MiB |
+| Cube and 1,500 linked copies | 2.3.3 | 21.85 ms | 12.63 ms | 180 MiB |
+| Cube and 1,500 linked copies | 2.4.0 | 19.12 ms | 0.28 ms | 179 MiB |

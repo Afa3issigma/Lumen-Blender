@@ -1,3 +1,4 @@
+import {prepareFolders} from "./sceneTree";
 import {readSample,cubicTrack,rotationValue} from "./tracks";
 import {setGroups,slotIds} from "./finishes";
 import {exportChannel} from "./anim";
@@ -88,6 +89,7 @@ export function parseProject(text: string): Doc {
     const err = validateMesh(geo.mesh);
     if (err) throw new Error(err);
   }
+  prepareFolders(doc);
   return doc;
 }
 
@@ -136,7 +138,7 @@ export function saveProject(doc: Doc) {
   download("lumen-project.lumen", blob);
 }
 
-export function materialFor(doc: Doc, obj: SceneObject): THREE.MeshStandardMaterial {
+export function materialFor(doc: Doc, obj: Pick<SceneObject,"materialId">): THREE.MeshStandardMaterial {
   const src = doc.materials.find((m) => m.id === obj.materialId) ?? doc.materials[0];
   const baked=src?.useNodes?bakeMaterial(src):src;
   return new THREE.MeshPhysicalMaterial({
@@ -211,7 +213,7 @@ export function buildExportRoot(doc: Doc, selected?: string[], preserveSkin = fa
   return root;
 }
 
-async function attachMaps(material:THREE.MeshStandardMaterial,src:Doc["materials"][number]|undefined,loader:THREE.TextureLoader){
+export async function attachMaps(material:THREE.MeshStandardMaterial,src:Doc["materials"][number]|undefined,loader:THREE.TextureLoader){
         const maps={map:(src?.useNodes?bakeMaterial(src).mapCanvas?.toDataURL():null)??src?.mapUrl,normalMap:src?.normalUrl,roughnessMap:src?.roughnessUrl,metalnessMap:src?.metalnessUrl,emissiveMap:src?.emissionUrl};
         for(const field of Object.keys(maps) as (keyof typeof maps)[]){
           const url=maps[field];

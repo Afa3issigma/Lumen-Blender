@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8" />
+<body>
+  Running
+  <script type="module">
+    import { useLumen, defaultDoc } from "/src/modeler/store.ts";
+    import { startMeshJob } from "/src/modeler/workerClient.ts";
+    import { createPlane } from "/src/modeler/primitives.ts";
+    const state = useLumen.getState;
+    function check(value, label) {
+      if (!value) throw Error(label);
+    }
+    const doc = defaultDoc(),
+      id = doc.objects[0].geometryId;
+    doc.geometries[id].mesh = createPlane(5, 5, 64);
+    state().loadDoc(doc);
+    function complete() {
+      return new Promise((resolve) => {
+        const unsubscribe = useLumen.subscribe((s) => {
+          if (!s.meshTask) {
+            unsubscribe();
+            resolve();
+          }
+        });
+      });
+    }
+    startMeshJob("subdiv");
+    state().meshTask.cancel();
+    check(state().past.length === 0 && state().doc === doc, "cancel");
+    startMeshJob("subdiv");
+    state().selectOnly(doc.objects[1].id);
+    await complete();
+    check(state().past.length === 0 && state().doc === doc && state().errorText.includes("discarded"), "selection");
+    state().selectOnly(doc.objects[0].id);
+    startMeshJob("subdiv");
+    await complete();
+    check(state().doc.geometries[id].mesh.faces.length === 16384, "worker output");
+    state().undo();
+    check(state().doc.geometries[id].mesh.faces.length === 4096, "undo");
+    document.body.textContent = "Passed";
+  </script>
+</body>

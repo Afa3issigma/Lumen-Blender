@@ -1,5 +1,14 @@
 # Lumen release history
 
+## 2.4.0 Scene Explorer & Performance
+
+- ✅ **Explorer** replaces the Outliner. Use the folder button to create folders, double-click names to rename, and drag objects or folders to organize them. Drop onto Scene to move to the root. Removing a folder keeps its contents. Older collections become folders when opened.
+- ✅ Click a folder to select its contents, or Shift-click individual objects. Search by object or folder name, filter by type, hidden or locked status, and isolate the results. Folder visibility and lock controls set the flags on all current descendants. Dropping an object on another object reparents it while preserving its world transform where supported.
+- ✅ **Merge meshes** or **Ctrl+J** combines visible, unlocked static meshes in the active mesh's coordinate system. It keeps the active name, parent, folder and smoothing settings. It preserves material assignments, UVs, seams and masks and leaves other linked copies intact. It does not weld vertices or perform a Boolean union. Resolve animation, rigs, modifiers, custom metadata and external dependencies first. Clear face finishes before subsequent topology edits.
+- ✅ In **View**, save and restore named layouts on this device, including the side panel, workspace, shading, camera inset and timeline. Reset layout restores the default view. **Ctrl+Space** toggles fullscreen. **Assets** offers searchable project material previews before assignment.
+- ✅ **File → Export → Check GLB export** estimates base, evaluated and indexed vertex totals and flags data loss. Hard edges, UV seams and material splits can add vertices.
+- ✅ Background subdivision, smoothing, welding and export checks show progress and support cancellation. Explorer edits reuse unchanged mesh buffers for undo. The status bar adds active frame time alongside estimated buffer and texture memory.
+
 ## 2.3.3 Viewport menu
 
 - ✅ The right-click menu stays open when the pointer leaves. Choose an action, click outside or press Escape to close it.

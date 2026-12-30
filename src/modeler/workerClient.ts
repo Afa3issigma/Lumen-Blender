@@ -1,67 +1,53 @@
-import { catmullClark, laplacianSmooth, weld, type PolyMesh } from "./mesh";
+import { useLumen } from "./store";
+import type { PolyMesh } from "./mesh";
 
-type Reply = { id: number; ok: boolean; mesh?: PolyMesh; error?: string };
-
-let worker: Worker | null = null;
-let seq = 1;
-const pending = new Map<number, { resolve: (m: PolyMesh) => void; reject: (e: Error) => void }>();
-
-function getWorker(): Worker | null {
-  if (typeof Worker === "undefined") return null;
-  if (worker) return worker;
+export function startMeshJob(op: "weld" | "subdiv" | "smooth") {
+  const s = useLumen.getState(),
+    obj = s.doc.objects.find((o) => o.id === s.activeId);
+  if (s.meshTask) return s.setError("Finish or cancel the current mesh operation first.");
+  if (!obj?.geometryId || obj.locked) return s.setError("Choose an unlocked mesh.");
+  const mesh = s.doc.geometries[obj.geometryId].mesh;
+  if (op !== "smooth" && (mesh.mask?.some(Boolean) || mesh.uvs || mesh.seams?.length))
+    return s.setError("This operation changes topology. Use a mesh without UVs, seams or a sculpt mask.");
+  const label = { weld: "Weld", subdiv: "Subdivision", smooth: "Smoothing" }[op];
+  let worker: Worker | undefined;
+  function stop() {
+    worker?.terminate();
+    worker = undefined;
+    s.patchUi({ meshTask: undefined });
+  }
+  function fail(message: string) {
+    stop();
+    s.setError(message);
+  }
+  function progress(stage: string) {
+    s.patchUi({
+      meshTask: {
+        label: label + " · " + stage,
+        cancel: () => {
+          stop();
+          s.setStatus("Cancelled. Mesh unchanged.");
+        },
+      },
+    });
+  }
   try {
     worker = new Worker(new URL("./mesh.worker.ts", import.meta.url), { type: "module" });
-    worker.onmessage = (event: MessageEvent<Reply>) => {
-      const job = pending.get(event.data.id);
-      if (!job) return;
-      pending.delete(event.data.id);
-      if (event.data.ok && event.data.mesh) job.resolve(event.data.mesh);
-      else job.reject(new Error(event.data.error || "Background mesh task failed."));
+    progress("Preparing " + mesh.faces.length.toLocaleString() + " faces");
+    worker.onmessage = ({ data }: { data: { stage?: string; mesh?: PolyMesh; error?: string } }) => {
+      if (!worker) return;
+      if (data.stage) return progress(data.stage);
+      const result = data.mesh;
+      if (!result) return fail(data.error ?? "Mesh operation failed.");
+      const now = useLumen.getState();
+      if (now.revision !== s.revision || now.activeId !== obj.id || now.doc !== s.doc)
+        return fail("Scene or selection changed. Mesh result discarded.");
+      stop();
+      now.editMesh(() => result, label + " complete.");
     };
-    return worker;
-  } catch {
-    return null;
+    worker.onerror = () => fail("Mesh worker failed. Your scene is unchanged.");
+    worker.postMessage({ op, mesh, tol: 0.001, factor: 0.5, iterations: 2, levels: 1, id: 1 });
+  } catch (err) {
+    fail(String(err));
   }
-}
-
-function call(message: object, fallback: () => PolyMesh): Promise<PolyMesh> {
-  const w = getWorker();
-  if (!w) return Promise.resolve(fallback());
-  const id = seq++;
-  return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    w.postMessage({ ...message, id });
-    setTimeout(() => {
-      if (!pending.has(id)) return;
-      pending.delete(id);
-      try {
-        resolve(fallback());
-      } catch (err) {
-        reject(err instanceof Error ? err : new Error("Mesh task failed"));
-      }
-    }, 20000);
-  });
-}
-
-export function heavySubdiv(mesh: PolyMesh, levels: number): Promise<PolyMesh> {
-  if (mesh.faces.length < 1500) {
-    let current = mesh;
-    for (let i = 0; i < levels; i++) current = catmullClark(current);
-    return Promise.resolve(current);
-  }
-  return call({ op: "subdiv", mesh, levels }, () => {
-    let current = mesh;
-    for (let i = 0; i < levels; i++) current = catmullClark(current);
-    return current;
-  });
-}
-
-export function heavyWeld(mesh: PolyMesh, tol: number): Promise<PolyMesh> {
-  if (mesh.pos.length < 9000) return Promise.resolve(weld(mesh, tol));
-  return call({ op: "weld", mesh, tol }, () => weld(mesh, tol));
-}
-
-export function heavySmooth(mesh: PolyMesh, factor: number, iterations: number): Promise<PolyMesh> {
-  if (mesh.pos.length < 9000) return Promise.resolve(laplacianSmooth(mesh, null, factor, iterations));
-  return call({ op: "smooth", mesh, factor, iterations }, () => laplacianSmooth(mesh, null, factor, iterations));
 }

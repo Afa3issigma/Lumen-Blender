@@ -1,3 +1,7 @@
+import {Layouts} from "./Layouts";
+import {ExportAudit} from "./ExportAudit";
+import {MaterialBrowser} from "./MaterialBrowser";
+import {Explorer} from "./Explorer";
 import {setOrigin,reparent} from "./arrangement";
 import {FaceFinishes} from "./FaceFinishes";
 import { BevelPanel } from "./BevelPanel";
@@ -72,7 +76,7 @@ import {
   type Workspace,
 } from "./types";
 import { createViewport } from "./viewport";
-import { heavySmooth, heavySubdiv, heavyWeld } from "./workerClient";
+import {startMeshJob} from "./workerClient";
 import {
   exportGLTF,
   exportOBJ,
@@ -107,7 +111,7 @@ const WORKSPACES: { id: Workspace; label: string }[] = [
 
 const TAB_LABEL: Record<RightTab, string> = {
   tools:"Tools",studio:"Studio",
-  scene: "Outliner",
+  scene: "Explorer",
   props: "Object",
   material: "Material",
   modify: "Modifiers",
@@ -186,8 +190,8 @@ export function ModelerApp() {
     const view = createViewport(canvasRef.current, (next) => {
       const el = statsRef.current;
       if (!el) return;
-      el.textContent = `${next.fps} fps · ${next.triangles.toLocaleString()} tris · ${next.calls} draws · ~${next.mb} MB`;
-      el.title="Estimated mesh buffers and loaded image textures. Excludes framebuffer and driver overhead.";
+      el.textContent = `${next.fps} fps · ${next.ms} ms · ${next.triangles.toLocaleString()} tris · ${next.calls} draws · ~${next.mb} MB`;
+      el.title="Average active frame interval. Estimated mesh buffers and loaded image textures. Excludes framebuffer and driver overhead.";
     });
     viewRef.current = view;
     return () => view.dispose();
@@ -234,6 +238,8 @@ export function ModelerApp() {
       if (tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA" || el?.isContentEditable) return;
       const st = useLumen.getState();
       const key = shortcut(e);
+      if ((e.metaKey || e.ctrlKey) && key === "j") { e.preventDefault(); st.joinSelected(); return; }
+      if (e.ctrlKey && e.code==="Space") { e.preventDefault(); if(!e.repeat) toggleFullscreen(); return; }
       if ((e.metaKey || e.ctrlKey) && key === "z") {
         e.preventDefault();
         if (e.shiftKey) st.redo();
@@ -281,7 +287,7 @@ export function ModelerApp() {
       if (!e.metaKey && !e.ctrlKey && !e.altKey && key === "b") st.patchUi({ tool: "select", selectMode: "box" });
       if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && key === "l") st.patchUi({ tool: "select", selectMode: "lasso" });
       if (e.shiftKey && key === "d") st.duplicate(e.altKey);
-      if ((e.metaKey || e.ctrlKey) && key === "j") st.joinSelected();
+
       if (e.shiftKey && key === "a") st.patchUi({ modal: "add" });
       if (key === "escape") {
         setMenuOpen(null);
@@ -332,7 +338,7 @@ export function ModelerApp() {
               <MenuItem label="Redo" onClick={() => { closeMenu(); s.redo(); }} />
               <MenuItem label="Duplicate" onClick={() => { closeMenu(); s.duplicate(false); }} />
               <MenuItem label="Delete" onClick={() => { closeMenu(); s.deleteSelection(); }} />
-              <MenuItem label="Join" onClick={() => { closeMenu(); s.joinSelected(); }} />
+              <MenuItem label="Merge meshes · Ctrl+J" onClick={() => { closeMenu(); s.joinSelected(); }} />
               <MenuItem label="Select all" onClick={() => { closeMenu(); s.selectAll(); }} />
             </BarMenuButton>
             <BarMenuButton id="add" label="Add" open={menuOpen} onToggle={toggleMenu}>
@@ -347,11 +353,12 @@ export function ModelerApp() {
               <MenuItem label="Armature" onClick={() => { closeMenu(); s.addArmature(); }} />
             </BarMenuButton>
             <BarMenuButton id="view" label="View" open={menuOpen} onToggle={toggleMenu}>
+              <Layouts width={sideW} resize={setSideW} workspace={applyWorkspace} close={closeMenu}/>
               {VIEWS.map((axis) => (
                 <MenuItem key={axis} label={axis[0].toUpperCase() + axis.slice(1)} onClick={() => { closeMenu(); viewRef.current?.setView(axis); }} />
               ))}
               <MenuItem label={s.ortho ? "Perspective" : "Orthographic"} onClick={() => { closeMenu(); s.patchUi({ ortho: !s.ortho }); }} />
-              <MenuItem label="Fullscreen viewport" onClick={() => {closeMenu(); document.querySelector(".lm-stage")?.requestFullscreen?.().catch(()=>s.setError("Fullscreen unavailable."));}} />
+              <MenuItem label="Fullscreen viewport · Ctrl+Space" onClick={() => {closeMenu(); toggleFullscreen();}} />
               <MenuItem label={s.isolated ? "Exit isolation" : "Isolate selection"} onClick={()=>{closeMenu(); if(s.isolated || s.selectedIds.length) s.patchUi({isolated:s.isolated ? null : [...s.selectedIds]}); else s.setError("Select objects first.");}}/>
               <MenuItem label="Frame selection" onClick={() => { closeMenu(); viewRef.current?.frameSelection(); }} />
               {SHADINGS.map((mode) => (
@@ -488,7 +495,7 @@ export function ModelerApp() {
         </aside>
       </div>
       <footer className="lm-status">
-        <span>{s.status}</span>
+        {s.meshTask?<div role="status">{s.meshTask.label} <button className="lm-mini" onClick={s.meshTask.cancel}>Cancel</button></div>:<span>{s.status}</span>}
         <span>{useMemo(()=>s.doc.objects.reduce((n,o)=>n+(o.visible && o.geometryId && (!s.isolated || s.isolated.includes(o.id)) ? (s.doc.geometries[o.geometryId]?.mesh.pos.length ?? 0)/3 : 0),0),[s.doc,s.revision,s.isolated]).toLocaleString()} base verts</span>
         <span ref={statsRef}>—</span>
       </footer>
@@ -619,46 +626,27 @@ function Fold({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+async function toggleFullscreen(){
+  try{
+    if(document.fullscreenElement)await document.exitFullscreen();
+    else await document.querySelector(".lm-stage")!.requestFullscreen();
+  }catch{useLumen.getState().setError("Fullscreen unavailable.");}
+}
+
 function Outliner() {
   const s = useLumen();
-  const [query,search]=useState(""),[group,choose]=useState("")
-  const groups=Array.from(new Set(s.doc.objects.map(o=>o.collection).filter(Boolean))).sort()
-  const rows=s.doc.objects.filter(o=>(!group||o.collection===group)&&(o.name+" "+o.kind+" "+(o.collection??"")).toLowerCase().includes(query.toLowerCase()))
-  const ids=rows.map(o=>o.id)
   return (
     <>
-    <Fold title="Viewport">
+    <Explorer/>
+    <details className="lm-fold"><summary>Viewport</summary>
           <label className="lm-row">Grid spacing <select className="lm-field" value={s.gridSize} onChange={e=>s.patchUi({gridSize:Number(e.target.value)})}>{[0.01,0.05,0.1,0.25,0.5,1,2,5,10].map(n=><option key={n}>{n}</option>)}</select></label>
           <label className="lm-row"><input type="checkbox" checked={s.showGrid} onChange={()=>s.patchUi({showGrid:!s.showGrid})}/> Show grid</label>
           <label className="lm-row">Exposure <input type="range" min="0.1" max="4" step="0.05" value={s.exposure} onChange={e=>s.patchUi({exposure:Number(e.target.value)})}/>{s.exposure.toFixed(2)}</label>
-    </Fold>
-    <label className="lm-row">Camera inset<select className="lm-field" value={s.inset??""} onChange={e=>s.patchUi({inset:e.target.value})}>
+    </details>
+    <label className="lm-row" style={{whiteSpace:"nowrap",padding:"4px 8px"}}>Camera inset<select className="lm-field" value={s.inset??""} onChange={e=>s.patchUi({inset:e.target.value})}>
     <option value="">Off</option>{s.doc.objects.filter(o=>o.kind==="camera").map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
     <Theme/>
-    <Fold title="Outliner">
-      <input className="lm-field" placeholder="Find object, type or collection" value={query} onChange={e=>search(e.target.value)}/>
-      <select className="lm-field" aria-label="Filter collection" value={group} onChange={e=>choose(e.target.value)}>
-      <option value="">All collections</option>{groups.map(g=><option key={g}>{g}</option>)}</select>
-      <button className="lm-chip" disabled={!ids.length} onClick={()=>s.patchUi({selectedIds:ids,activeId:ids[0],selVerts:[],selFaces:[],selEdges:[]})}>Select results</button>
-      <button className="lm-chip" disabled={!ids.length&&!s.isolated} onClick={()=>s.patchUi({isolated:s.isolated?null:ids})}>{s.isolated?"Exit isolation":"Isolate results"}</button>
-      <button className="lm-chip" disabled={!s.selectedIds.length} onClick={()=>{
-        const name=prompt("Collection for selection · leave blank to remove","")
-        if(name!==null)s.editDoc(d=>{for(const o of d.objects)if(s.selectedIds.includes(o.id))o.collection=name.trim()||undefined},"Updated collection.")
-      }}>Collect selection</button>
-      <div className="lm-muted" onDragOver={e=>e.preventDefault()} onDrop={e=>{const id=e.dataTransfer.getData("application/lumen-id");if(id)s.setParent(id,null);}}>Drop here to unparent · transforms stay local</div>
-      {rows.map((o) => (
-        <div key={o.id} draggable onDragStart={e=>e.dataTransfer.setData("application/lumen-id",o.id)}
-          onDragOver={e=>e.preventDefault()} onDrop={e=>{const id=e.dataTransfer.getData("application/lumen-id");if(id)s.setParent(id,o.id);}}
-          className={`lm-row ${s.activeId === o.id ? "on" : ""}`}>
-          <button type="button" style={{ flex: 1, textAlign: "left" }} onClick={() => s.selectOnly(o.id)}>
-            {o.name} <span className="lm-muted">{o.kind}{o.collection&&" · "+o.collection}{o.parentId && " · child of "+s.doc.objects.find(p=>p.id===o.parentId)?.name}</span>
-          </button>
-          <button type="button" title="Visibility" onClick={() => s.setVisible(o.id, !o.visible)}>
-            {o.visible ? <Eye size={14} /> : <EyeOff size={14} />}
-          </button>
-        </div>
-      ))}
-    </Fold></>
+    </>
   );
 }
 
@@ -988,15 +976,7 @@ function ModifierPanel() {
           )}
         </div>
       ))}
-      <button type="button" className="lm-mini" onClick={async () => {
-        const meshObj = useLumen.getState().doc.objects.find((o) => o.id === useLumen.getState().activeId);
-        const geo = meshObj?.geometryId ? useLumen.getState().doc.geometries[meshObj.geometryId] : null;
-        if (!geo) return;
-        useLumen.getState().beginChange();
-        const mesh = await heavySubdiv(geo.mesh, 1);
-        useLumen.getState().writeMesh(mesh);
-        useLumen.getState().setStatus("Subdivision ran in the background when the mesh was large.");
-      }}>Heavy subdivide (worker)</button>
+      <button type="button" className="lm-mini" disabled={!!s.meshTask} onClick={()=>startMeshJob("subdiv")}>Heavy subdivide (worker)</button>
     </Fold>
   );
 }
@@ -1012,14 +992,7 @@ function AssetPanel() {
           <button key={t} type="button" className="lm-row" onClick={() => s.addPrimitive(t)}>{t}</button>
         ))}
       </div>
-      <h3>Materials</h3>
-      {s.doc.materials.map((m) => (
-        <button key={m.id} type="button" className="lm-row" onClick={() => s.assignMaterial(m.id)}>
-          <span className="lm-swatch" style={{ background: m.color }} />
-          {m.name}
-        </button>
-      ))}
-      <button type="button" className="lm-chip" onClick={s.newMaterial}>New material</button>
+      <MaterialBrowser/>
     </Fold>
   );
 }
@@ -1099,6 +1072,7 @@ function ExportDialog({ view, onClose }: { view: RefObject<ViewportApi | null>; 
         <p className="lm-muted">Save a .lumen project to keep the whole scene editable. PNG captures the viewport. Open Rendering for a clean camera render or a PNG sequence. Pack project checks images and embeds temporary textures.</p>
         <label><input type="checkbox" checked={onlySelected} onChange={e => setOnlySelected(e.target.checked)} /> Selected meshes only</label>
         <p>{count} visible {count === 1 ? "mesh" : "meshes"} for 3D export</p>
+        <ExportAudit ids={ids}/>
         <p className="lm-muted">Mesh exports omit lights and cameras. GLB and glTF support four joint influences per vertex, preserve parenting and include basic materials, base and normal maps and object keys. Eased tracks are sampled at project fps. Shape sliders export at their current edit values. Vertex caches and audio are omitted. Procedural base color is baked.</p>
         <p className="lm-muted">OBJ, STL and PLY bake static poses, flatten parenting and omit textures and animation. STL also drops UVs. OBJ has no companion MTL.</p>
         <p className="lm-muted">USDZ exports a static model with compatible materials. 3MF exports static geometry in millimetres. Inspect closed shells before printing.</p>
@@ -1128,6 +1102,8 @@ function ShortcutDialog({ onClose }: { onClose: () => void }) {
   const rows: [string, string][] = [
     ["Tab", "Object / Edit"],
     ["G R S", "Move, rotate, scale"],
+    ["Ctrl+Space", "Toggle fullscreen viewport"],
+    ["Ctrl+J", "Merge selected meshes"],
     ["E I K", "Extrude, inset, knife"],
     ["A", "Select all"],
     ["X", "Delete"],
@@ -1172,33 +1148,8 @@ function buildCommands(view: RefObject<ViewportApi | null>) {
     { id: "ortho", label: "Toggle orthographic", run: () => useLumen.getState().patchUi({ ortho: !useLumen.getState().ortho }) },
     { id: "export", label: "Export…", run: () => useLumen.getState().patchUi({ modal: "export" }) },
     { id: "save", label: "Save project", run: () => saveProject(useLumen.getState().doc) },
-    {
-      id: "smooth-worker",
-      label: "Smooth mesh (worker if large)",
-      run: () => {
-        void (async () => {
-          const st = useLumen.getState();
-          const obj = st.doc.objects.find((o) => o.id === st.activeId);
-          if (!obj?.geometryId) return;
-          st.beginChange();
-          const mesh = await heavySmooth(st.doc.geometries[obj.geometryId].mesh, 0.5, 2);
-          st.writeMesh(mesh);
-        })();
-      },
-    },
-    {
-      id: "weld-worker",
-      label: "Weld mesh (worker if large)",
-      run: () => {
-        void (async () => {
-          const st = useLumen.getState();
-          const obj = st.doc.objects.find((o) => o.id === st.activeId);
-          if (!obj?.geometryId) return;
-          st.beginChange();
-          st.writeMesh(await heavyWeld(st.doc.geometries[obj.geometryId].mesh, 0.001));
-        })();
-      },
-    },
+    {id:"smooth-worker",label:"Smooth mesh (worker)",run:()=>startMeshJob("smooth")},
+    {id:"weld-worker",label:"Weld mesh (worker)",run:()=>startMeshJob("weld")},
   ];
 }
 

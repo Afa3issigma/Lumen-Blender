@@ -1,3 +1,4 @@
+import {mergeMeshes} from "./merge";
 import {assignWeight} from "./skin";
 import {objectMatrixElements} from "./evaluate";
 import {ancestors} from "./hierarchy";
@@ -18,7 +19,6 @@ import {
   extrudeFaces,
   flipFaces,
   insetFaces,
-  joinMeshes,
   laplacianSmooth,
   loopCut,
   mergeVerts,
@@ -28,7 +28,6 @@ import {
   ripFaces,
   separateFaces,
   symmetryPartners,
-  transformMesh,
   validateMesh,
   weld,
   type PolyMesh,
@@ -162,6 +161,8 @@ export type LumenState = {
   applyQuads: () => void;
   applyRip: () => void;
   moveSelection: (delta: Vec3, transient?: boolean) => void;
+  meshTask?:{label:string;cancel:()=>void};
+  editTree:(recipe:(doc:Doc)=>void,status?:string)=>void;
   editDoc:(recipe:(doc:Doc)=>void,status?:string)=>void;
   editMesh:(recipe:(mesh:PolyMesh)=>PolyMesh,status:string)=>void;
   beginChange: () => void;
@@ -193,6 +194,15 @@ export type LumenState = {
 
 function cloneDoc(doc: Doc): Doc {
   return structuredClone(doc);
+}
+
+// Explorer changes only scene metadata. Share mesh arrays between these
+// snapshots, but isolate the asset wrappers replaced by live sculpt strokes.
+function sceneSnapshot(doc:Doc):Doc{
+  const copy=structuredClone({...doc,geometries:{} as Doc["geometries"]});
+  for(const [id,asset] of Object.entries(doc.geometries))
+    copy.geometries[id]=asset.layers?.length||asset.detail?structuredClone(asset):{...asset};
+  return copy;
 }
 
 function clay(): MaterialAsset {
@@ -306,6 +316,7 @@ function activeObject(state: LumenState): SceneObject | undefined {
 function requireMesh(state: LumenState): { obj: SceneObject; mesh: PolyMesh } {
   const obj = activeObject(state);
   if (!obj || obj.kind !== "mesh" || !obj.geometryId) throw new Error("Select a mesh object first.");
+  if(obj.locked)throw Error("Unlock this mesh first.");
   const asset = state.doc.geometries[obj.geometryId];
   if (!asset) throw new Error("This object's shape data is missing.");
   return { obj, mesh: asset.mesh };
@@ -320,9 +331,9 @@ function guard(mesh: PolyMesh) {
 const seen = typeof localStorage !== "undefined" && localStorage.getItem("lumen.onboarded") === "1";
 
 export const useLumen = create<LumenState>((set, get) => {
-  const commit = (recipe: (doc: Doc) => void, status?: string) => {
-    const snap = cloneDoc(get().doc);
-    const next = cloneDoc(get().doc);
+  const commit = (recipe: (doc: Doc) => void, status?: string, operation?:"merge"|"tree") => {
+    const snap = get().doc;
+    const next = operation==="tree"?sceneSnapshot(snap):cloneDoc(snap);
     try {
       recipe(next);
       for(const [id,old] of Object.entries(get().doc.geometries)){
@@ -331,14 +342,20 @@ export const useLumen = create<LumenState>((set, get) => {
         if((old.detail||old.layers?.length)&&!current.detail&&!current.layers?.length&&old.rev!==current.rev)
           throw Error("Commit the detail level or merge sculpt layers before editing geometry.");
       }
+      const previous=new Map(get().doc.objects.map(o=>[o.id,o]));
       const liveIds=new Set(next.objects.map(o=>o.id));
       for(const obj of next.objects){
+        const old=previous.get(obj.id);
+        if(old?.locked&&obj.locked){
+          const allowed={...old,visible:obj.visible,folderId:obj.folderId};
+          if(JSON.stringify(allowed)!==JSON.stringify(obj)||old.geometryId&&next.geometries[old.geometryId]?.rev!==get().doc.geometries[old.geometryId]?.rev)
+            throw Error("Unlock "+obj.name+" first.");
+        }
         if(obj.faceMaterials){
           checkSlots(obj)
-          const old=get().doc.objects.find(o=>o.id===obj.id)
           const before=old?.geometryId&&get().doc.geometries[old.geometryId]
           const after=next.geometries[obj.geometryId!]
-          if(before&&old?.faceMaterials&&(old.geometryId!==obj.geometryId||before.rev!==after.rev)&&JSON.stringify(before.mesh.faces)!==JSON.stringify(after.mesh.faces))
+          if(operation!=="merge"&&before&&old?.faceMaterials&&(old.geometryId!==obj.geometryId||before.rev!==after.rev)&&JSON.stringify(before.mesh.faces)!==JSON.stringify(after.mesh.faces))
             throw Error("Clear face finishes before changing topology.")
         }
         if(obj.shapes?.some(x=>x.delta.length!==next.geometries[obj.geometryId!]?.mesh.pos.length))throw Error("Remove shape keys before changing vertex count.");
@@ -439,7 +456,7 @@ export const useLumen = create<LumenState>((set, get) => {
         doc: prev,preview:false,playing:false,
         isolated: prev.objects.some(o => get().isolated?.includes(o.id)) ? get().isolated : null,
         past: past.slice(0, -1),
-        future: [cloneDoc(doc), ...future].slice(0, 32),
+        future: [doc, ...future].slice(0, 32),
         revision: get().revision + 1,
         status: "Undid last change.",
         selVerts: [],
@@ -455,7 +472,7 @@ export const useLumen = create<LumenState>((set, get) => {
         doc: next,preview:false,playing:false,
         isolated: next.objects.some(o => get().isolated?.includes(o.id)) ? get().isolated : null,
         future: future.slice(1),
-        past: [...past, cloneDoc(doc)].slice(-32),
+        past: [...past, doc].slice(-32),
         revision: get().revision + 1,
         status: "Redid change.",
       });
@@ -608,6 +625,7 @@ export const useLumen = create<LumenState>((set, get) => {
         const drop = new Set(s.selectedIds);
         if (drop.size === 0 && s.activeId) drop.add(s.activeId);
         if (drop.size === 0) throw new Error("Nothing is selected.");
+        if(doc.objects.some(o=>o.locked&&drop.has(o.id)))throw Error("Unlock selected objects before deleting.");
         const hierarchy=new Map(doc.objects.map(o=>[o.id,o]));
         for(const obj of doc.objects) if(ancestors(obj,hierarchy).some(o=>drop.has(o.id)) && !drop.has(obj.id)) throw Error("Select the children too or unparent them first.");
         doc.objects = doc.objects.filter((o) => !drop.has(o.id));
@@ -642,24 +660,10 @@ export const useLumen = create<LumenState>((set, get) => {
       }, linked ? "Linked duplicate shares the same shape." : "Duplicated.");
     },
     joinSelected: () => {
-      commit((doc) => {
-        const ids = get().selectedIds.filter((id) => doc.objects.find((o) => o.id === id)?.kind === "mesh");
-        if (ids.length < 2) throw new Error("Select at least two mesh objects to join.");
-        const objs = ids.map((id) => doc.objects.find((o) => o.id === id)!);
-        const pieces = objs.map((o) => transformMesh(doc.geometries[o.geometryId!].mesh, matrixOf(o)));
-        const joined = joinMeshes(pieces);
-        const host = objs[0];
-        const inv = invertMatrix(matrixOf(host));
-        const local = transformMesh(joined, inv);
-        const geoId = host.geometryId!;
-        doc.geometries[geoId] = { mesh: guard(local), rev: doc.geometries[geoId].rev + 1 };
-        const drop = new Set(ids.slice(1));
-        const hierarchy=new Map(doc.objects.map(o=>[o.id,o]));
-        for(const obj of doc.objects) if(ancestors(obj,hierarchy).some(o=>drop.has(o.id)) && !drop.has(obj.id)) throw Error("Select the children too or unparent them first.");
-        doc.objects = doc.objects.filter((o) => !drop.has(o.id));
-        host.primitive = null;
-        set({ selectedIds: [host.id], activeId: host.id });
-      }, "Joined meshes into the active object.");
+      const {selectedIds,activeId,revision}=get();
+      let id="";
+      commit(doc=>{id=mergeMeshes(doc,selectedIds,activeId)},"Merged meshes into the active object.","merge");
+      if(get().revision!==revision)set({activeId:id,selectedIds:[id],mode:"object",selFaces:[],selEdges:[],selVerts:[]});
     },
     separateSelected: () => {
       const faces = get().selFaces;
@@ -780,6 +784,7 @@ export const useLumen = create<LumenState>((set, get) => {
       }
       commit(apply, "Moved vertices.");
     },
+    editTree:(recipe,status)=>commit(recipe,status,"tree"),
     editDoc:commit, editMesh:withMesh,
     beginChange: () => {
       const snap = cloneDoc(get().doc);
@@ -794,6 +799,7 @@ export const useLumen = create<LumenState>((set, get) => {
         }
       })();
       if (!obj?.geometryId) return;
+      if(get().doc.objects.some(o=>o.geometryId===obj.geometryId&&o.locked)){set({toast:"Unlock linked meshes first."});return;}
       const protectedMesh=get().doc.objects.some(o=>o.geometryId===obj.geometryId && (o.jointBinding || o.skin));
       const err = protectedMesh && mesh.pos.length!==get().doc.geometries[obj.geometryId].mesh.pos.length
         ? "Detach the skin before changing vertex count." : validateMesh(mesh);

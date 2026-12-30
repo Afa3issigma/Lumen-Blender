@@ -133,6 +133,7 @@ export type PrimitiveSpec = {
 export type JointBinding = { joints:string[]; inverses:number[][]; indices:number[]; weights:number[] };
 
 export type SceneObject = {
+  folderId?:string;
   collection?: string;
   id: string;
   name: string;
@@ -185,6 +186,7 @@ export type DocSettings = {
 };
 
 export type Doc = {
+  folders?:import("./sceneTree").Folder[];
   objects: SceneObject[];
   geometries: Record<string, GeoAsset>;
   materials: MaterialAsset[];
