@@ -61,6 +61,7 @@ export type RightTab = "tools" | "studio" | "scene" | "props" | "material" | "mo
 
 type Menu = { x: number; y: number; kind: "view" | "outliner" };
 
+import {checkSlots} from "./finishes";
 export type LumenState = {
   bevelSettings?: import("./edgeBevel").BevelSettings;
   trial?: LumenState;
@@ -90,6 +91,7 @@ export type LumenState = {
   snapGrid: boolean;
   snapVert: boolean;
   gridSize: number;
+  propFalloff?:"smooth"|"linear"|"sharp"|"constant";
   proportional: boolean;
   propRadius: number;
   showTopology: boolean;
@@ -331,6 +333,14 @@ export const useLumen = create<LumenState>((set, get) => {
       }
       const liveIds=new Set(next.objects.map(o=>o.id));
       for(const obj of next.objects){
+        if(obj.faceMaterials){
+          checkSlots(obj)
+          const old=get().doc.objects.find(o=>o.id===obj.id)
+          const before=old?.geometryId&&get().doc.geometries[old.geometryId]
+          const after=next.geometries[obj.geometryId!]
+          if(before&&old?.faceMaterials&&(old.geometryId!==obj.geometryId||before.rev!==after.rev)&&JSON.stringify(before.mesh.faces)!==JSON.stringify(after.mesh.faces))
+            throw Error("Clear face finishes before changing topology.")
+        }
         if(obj.shapes?.some(x=>x.delta.length!==next.geometries[obj.geometryId!]?.mesh.pos.length))throw Error("Remove shape keys before changing vertex count.");
         if(obj.cache && obj.cache.rev!==next.geometries[obj.geometryId!]?.rev)throw Error("Clear the simulation cache before editing geometry.");
         if(obj.skin && obj.armatureId){
@@ -427,6 +437,7 @@ export const useLumen = create<LumenState>((set, get) => {
       const prev = past[past.length - 1];
       set({
         doc: prev,preview:false,playing:false,
+        isolated: prev.objects.some(o => get().isolated?.includes(o.id)) ? get().isolated : null,
         past: past.slice(0, -1),
         future: [cloneDoc(doc), ...future].slice(0, 32),
         revision: get().revision + 1,
@@ -442,6 +453,7 @@ export const useLumen = create<LumenState>((set, get) => {
       const next = future[0];
       set({
         doc: next,preview:false,playing:false,
+        isolated: next.objects.some(o => get().isolated?.includes(o.id)) ? get().isolated : null,
         future: future.slice(1),
         past: [...past, cloneDoc(doc)].slice(-32),
         revision: get().revision + 1,
@@ -741,7 +753,7 @@ export const useLumen = create<LumenState>((set, get) => {
       const s = get();
       const apply = (doc: Doc) => {
         const { obj, mesh } = requireMesh({ ...s, doc } as LumenState);
-        const weights = s.proportional ? proportionalWeights(mesh, s.selVerts, s.propRadius) : undefined;
+        const weights = s.proportional ? proportionalWeights(mesh, s.selVerts, s.propRadius,s.propFalloff) : undefined;
         let next = moveVerts(mesh, s.selVerts, delta, weights);
         if (s.symmetryX) {
           const partners = symmetryPartners(next, 0, 0.02);
@@ -792,6 +804,9 @@ export const useLumen = create<LumenState>((set, get) => {
       const doc = get().doc;
       const geoId = obj.geometryId;
       const asset=doc.geometries[geoId];
+      if(doc.objects.some(o=>o.geometryId===geoId&&o.faceMaterials)&&JSON.stringify(asset.mesh.faces)!==JSON.stringify(mesh.faces)){
+        set({toast:"Clear face finishes before changing topology."});return
+      }
       if((asset.detail||asset.layers?.length)&&get().mode!=="sculpt"){
         set({toast:"Commit detail or merge layers before editing."});return;
       }
@@ -915,7 +930,7 @@ export const useLumen = create<LumenState>((set, get) => {
         const obj = doc.objects.find((o) => o.id === get().activeId);
         const mat = doc.materials.find((m) => m.id === obj?.materialId) ?? doc.materials[0];
         if (!mat) return;
-        Object.assign(mat, preset.patch, { useNodes: false, name: preset.name });
+        Object.assign(mat,{clearcoat:0,clearcoatRoughness:0,iridescence:0,ior:1.45,thickness:.5}, preset.patch, { useNodes: false, name: preset.name });
         if (obj && obj.kind === "mesh") obj.materialId = mat.id;
       }, `Applied ${name}.`);
     },

@@ -4,7 +4,7 @@ import { uid, type MaterialAsset, type MaterialNode } from "./types";
 import { bakeMaterial, makeMaterial } from "./materials";
 import { idbSet, idbGet } from "./io";
 
-function imageFile(file: File) {
+export function imageFile(file: File) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = reject;
@@ -103,9 +103,10 @@ export function Surface({ mat }: { mat: MaterialAsset }) {
       <div className="lm-block">
         <label className="lm-row">
           Preview lighting
-          <select value={s.previewLight} onChange={(e) =>
-            s.patchUi({ shading: "material", previewLight: e.target.value as typeof s.previewLight })
-          }>
+          <select
+            value={s.previewLight}
+            onChange={(e) => s.patchUi({ shading: "material", previewLight: e.target.value as typeof s.previewLight })}
+          >
             <option value="studio">Neutral studio</option>
             <option value="warm">Warm side light</option>
             <option value="cool">Cool softbox</option>
@@ -182,15 +183,16 @@ export function Surface({ mat }: { mat: MaterialAsset }) {
       </div>
       <div className="lm-block">
         <b>Physical surface</b>
-        {(["clearcoat", "iridescence", "ior"] as const).map((key) => (
+        {(["clearcoat", "clearcoatRoughness", "iridescence", "ior", "thickness"] as const).map((key) => (
           <label className="lm-row" key={key}>
-            {key} {(mat[key] ?? (key === "ior" ? 1.45 : 0)).toFixed(2)}
+            {key === "clearcoatRoughness" ? "Coat roughness" : key}{" "}
+            {(mat[key] ?? (key === "ior" ? 1.45 : key === "thickness" ? 0.5 : 0)).toFixed(2)}
             <input
               type="range"
               min={key === "ior" ? 1 : 0}
-              max={key === "ior" ? 2.33 : 1}
+              max={key === "ior" ? 2.33 : key === "thickness" ? 5 : 1}
               step=".01"
-              value={mat[key] ?? (key === "ior" ? 1.45 : 0)}
+              value={mat[key] ?? (key === "ior" ? 1.45 : key === "thickness" ? 0.5 : 0)}
               onChange={(e) => set({ [key]: +e.target.value })}
             />
           </label>
@@ -278,6 +280,7 @@ export function ShaderEditor({ materialId }: { materialId: string }) {
     set({ nodes: mat.nodes.map((n) => (n.id === node.id ? { ...n, ...p } : n)) });
   }
   const baked = bakeMaterial({ ...mat, useNodes: true });
+  const preview = baked.mapCanvas?.toDataURL();
   return (
     <div className="lm-block">
       <b>Material graph</b>
@@ -314,7 +317,7 @@ export function ShaderEditor({ materialId }: { materialId: string }) {
                 onChange={(e) => update(node, { value: +e.target.value })}
               />
             )}
-            {["checker", "noise"].includes(node.type) && (
+            {["checker", "rings", "wave", "gradient", "noise"].includes(node.type) && (
               <>
                 {(["colorA", "colorB"] as const).map((k) => (
                   <input key={k} type="color" value={node[k]} onChange={(e) => update(node, { [k]: e.target.value })} />
@@ -347,7 +350,7 @@ export function ShaderEditor({ materialId }: { materialId: string }) {
                     <option value="">Color {slot + 1}</option>
                     {mat.nodes.map(
                       (n, j) =>
-                        ["color", "checker", "noise"].includes(n.type) && (
+                        ["color", "checker", "rings", "wave", "gradient", "noise"].includes(n.type) && (
                           <option key={n.id} value={n.id}>
                             {j + 1} · {n.type}
                           </option>
@@ -368,7 +371,7 @@ export function ShaderEditor({ materialId }: { materialId: string }) {
           </div>
         ),
       )}
-      {(["color", "noise", "checker", "mix", "value"] as const).map((type) => (
+      {(["color", "noise", "checker", "rings", "wave", "gradient", "mix", "value"] as const).map((type) => (
         <button
           key={type}
           className="lm-chip"
@@ -397,6 +400,14 @@ export function ShaderEditor({ materialId }: { materialId: string }) {
       ))}
       <div className="lm-block">
         <b>Output</b>
+        {preview && (
+          <div>
+            <img src={preview} width={128} height={128} alt="Baked color preview" />
+            <a className="lm-chip" download="lumen-pattern.png" href={preview}>
+              Save pattern PNG
+            </a>
+          </div>
+        )}
         {(["color", "roughness", "metalness"] as const).map((input) => (
           <label className="lm-row" key={input}>
             {input}

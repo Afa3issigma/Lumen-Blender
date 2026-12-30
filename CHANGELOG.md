@@ -1,5 +1,14 @@
 # Lumen release history
 
+## 2.2.0 Modeling & Materials
+
+- ✅ Slim dark scrollbars use Lumen's orange accents on hover and drag in Chromium. Firefox uses thin themed scrollbars. High contrast mode keeps system controls.
+- ✅ Selected bevels now close corners where three edges meet. In **Modeling → Edge**, select two equal boundary loops to loft with sections, twist and bulge. Loop cuts now adjust in increments of 0.1%. Vertex tools add surface snapping and four proportional falloffs.
+- ✅ **Auto retopology** rebuilds a closed base mesh in a worker. The isolated copy targets an approximate quad count using a voxel grid and surface projection. Exit isolation to see the original. Thin features may disappear and the output does not follow anatomical edge loops.
+- ✅ **Face finishes** assigns presets or project materials to selected faces. Project a decal from one face onto a static surface. Decals are independent child meshes. Clear finishes before changing topology. Use GLB or glTF for multiple finishes. USDZ needs one material per mesh.
+- ✅ **Physical surface** adds coat roughness and glass thickness. Try the Pearl preset. Node patterns add waves, rings and gradients with an image preview and PNG download.
+- ✅ [Automate](AUTOMATE.md) gains stack editing, live Booleans, face finishes, parenting, grouping, origin placement and cursor pivots. Difference subtracts the cutter. [Try the example](examples/assembly.js).
+
 ## 2.1.0 Selected edges and automation
 
 First of four planned updates toward Creative Suite.

@@ -3,6 +3,7 @@ import * as T from "three";
 import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
 import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
 import { zipSync } from "fflate";
+import {setGroups,slotIds} from "./finishes";
 import { materialFor } from "./io";
 import { indexedGeometry } from "./interchange";
 import { evaluateMesh, objectMatrixElements } from "./evaluate";
@@ -120,14 +121,13 @@ export async function renderJob(
     const byId = new Map(doc.objects.map((o) => [o.id, o]));
     const visible = doc.objects.filter((o) => o.visible && !ancestors(o, byId).some((p) => !p.visible));
     for (const o of visible)
-      if (o.geometryId) {
+      if (o.geometryId) for(const id of slotIds(o)){
         signal.throwIfAborted();
-        const id = o.materialId ?? "";
         if (materials.has(id)) continue;
-        const m = materialFor(doc, o) as T.MeshPhysicalMaterial;
+        const m = materialFor(doc, {...o,materialId:id}) as T.MeshPhysicalMaterial;
         materials.set(id, m);
         m.side = T.DoubleSide;
-        m.thickness = m.transmission ? 0.5 : 0;
+
         const src = doc.materials.find((x) => x.id === id) ?? doc.materials[0];
         if (!src) continue;
         const image = src.useNodes ? bakeMaterial(src).mapCanvas : undefined;
@@ -190,15 +190,25 @@ export async function renderJob(
           const animated =
             o.skin || o.jointBinding || o.cache || o.shapes?.length || o.modifiers.some((m) => m.targetId);
           const key =
-            (animated || o.modifiers.length ? "o" + o.id : "g" + o.geometryId) + "/" + o.smooth + "/" + o.normalWeight;
+            (animated || o.faceMaterials || o.modifiers.length ? "o" + o.id : "g" + o.geometryId) + "/" + o.smooth + "/" + o.normalWeight;
           if (!geometry.has(key)) {
             const mesh = evaluateMesh(o, world, { frame: time });
             if (!mesh.faces.length) continue;
-            geometry.set(key, indexedGeometry(mesh, o.smooth));
+            const geometryForObject=indexedGeometry(mesh,o.smooth)
+            setGroups(geometryForObject,mesh,o)
+            geometry.set(key, geometryForObject);
             if (animated) dynamic.add(key);
           }
           const geo = geometry.get(key)!,
             mat = materials.get(o.materialId ?? "")!;
+          if(o.faceMaterials){
+            const part=new T.Mesh(geo,slotIds(o).map(id=>materials.get(id)!))
+            part.matrixAutoUpdate=false
+            part.matrix.fromArray(objectMatrixElements(o,world))
+            part.castShadow=part.receiveShadow=true
+            scene.add(part)
+            continue
+          }
           if (!batches.has(geo)) batches.set(geo, new Map());
           const group = batches.get(geo)!;
           if (!group.has(mat)) group.set(mat, []);

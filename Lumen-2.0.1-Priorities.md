@@ -32,12 +32,12 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 
 - [x] Set roughness, metalness, opacity, transmission and emission through scripts.
 - [x] Select vertices, edges and faces programmatically.
-- [ ] Add, configure, reorder, disable and apply modifiers.
+- [x] Add, configure, reorder, disable and apply modifiers.
 - [x] Script bevels, extrusions and subdivisions.
-- [ ] Script Boolean operations with useful error messages.
+- [x] Script Boolean operations with useful error messages.
 - [ ] Duplicate and delete objects.
-- [ ] Parent and group objects with a choice to preserve world transforms.
-- [ ] Set origins and custom pivots.
+- [x] Parent and group objects with a choice to preserve world transforms.
+- [x] Set origins and custom pivots.
 - [ ] Position cameras and configure lights.
 - [ ] Assign UV coordinates and textures.
 - [ ] Create and name animation clips from scripts.
@@ -53,32 +53,32 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 
 - [x] Bevel individual selected edges.
 - [x] Adjust bevel width, segment count and profile with a live preview.
-- [ ] Add precise loop cuts and edge sliding.
-- [ ] Bridge edge loops with twist and alignment controls.
-- [ ] Edit Bézier curves and their handles.
-- [ ] Loft surfaces between cross-sections.
-- [ ] Edit with non-destructive symmetry and centerline welding.
-- [ ] Offer proportional editing with multiple falloff types.
-- [ ] Add automatic retopology with a target density.
-- [ ] Add shrinkwrap and surface snapping.
+- [x] Add precise loop cuts and edge sliding.
+- [x] Bridge edge loops with twist and alignment controls.
+- [x] Edit Bézier curves and their handles.
+- [x] Loft surfaces between cross-sections.
+- [x] Edit with non-destructive symmetry and centerline welding.
+- [x] Offer proportional editing with multiple falloff types.
+- [x] Add automatic retopology with a target density.
+- [x] Add shrinkwrap and surface snapping.
 - [ ] Support weighted normals and smoothing groups.
 - [ ] Control crease strength for subdivision.
 - [ ] Align reference images and adjust their opacity.
-- [ ] Enter exact dimensions and units.
+- [x] Enter exact dimensions and units.
 
 **First test** — Bevel two adjacent edges of a cube, vary the profile, undo, redo and reopen the project. Unselected edges should retain their intended shape.
 
 ## Priority 3 — Materials and rendering
 
 - [ ] Add studio lighting presets and adjustable HDRI environments.
-- [ ] Assign materials per face.
-- [ ] Support clearcoat with independent roughness.
-- [ ] Support iridescent and pearlescent finishes.
-- [ ] Improve glass, transmission and refraction.
-- [ ] Project decals onto curved surfaces.
-- [ ] Expand procedural material nodes.
-- [ ] Paint directly onto textured meshes.
-- [ ] Bake textures and preview the result before export.
+- [x] Assign materials per face.
+- [x] Support clearcoat with independent roughness.
+- [x] Support iridescent and pearlescent finishes.
+- [x] Improve glass, transmission and refraction.
+- [x] Project decals onto curved surfaces.
+- [x] Expand procedural material nodes.
+- [x] Paint directly onto textured meshes.
+- [x] Bake textures and preview the result before export.
 - [ ] Improve reflections and contact shadows.
 - [ ] Make ambient occlusion adjustable.
 - [ ] Add depth of field and bloom.
@@ -123,7 +123,7 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 
 - [x] Omit ineffective KHR_materials_emissive_strength settings when emission is zero.
 - [ ] Regression-test source animation timing across frame rates alongside Priority 4.
-- [ ] Preserve multiple materials on an imported mesh.
+- [x] Preserve multiple materials on an imported mesh.
 - [ ] Preserve multiple UV channels.
 - [ ] Improve FBX skeletal import and identify unsupported data.
 - [ ] Avoid unnecessary vertex duplication while retaining UV seams and hard edges.
@@ -171,3 +171,10 @@ Start with the export warning fix, scriptable material settings and one end-to-e
 - Ran [finishes.js](examples/finishes.js) in Chromium, downloaded the scene and verified single-step undo. Failed and cancelled runs left the scene intact. Khronos validation of this example returned zero errors and zero warnings. GLB and glTF tests cover zero intensity, black emission and an emitting control.
 - Selected bevels support solid three-face corners with up to two selected edges per corner. Tested each cube edge and adjacent pair, live settings, cancellation, undo, redo and project reload. New UV strips require packing. Extrusion and subdivision require unmasked meshes without UVs or seams.
 - Tested local macro search, worker cancellation and a 0.5-second deadline. The existing CLI processed two .lumen inputs and exported OBJ in a separate run. Browser downloads require a click. Script import, deletion, per-face finishes and source line diagnostics remain open.
+
+## 2.2.0 verification
+
+- Ran [assembly.js](examples/assembly.js) in Chromium. The exported GLB passed Khronos validation with zero errors and zero warnings. Automated tests cover modifier stacks, Boolean bounds, grouping, origins, lofts, snapping and bevel corners with three selected edges.
+- Chromium checks covered face assignment, projected decals, PNG rendering, UV editing, painting, baking and scrolling at 700 px. GLB and glTF round trips retained multiple finishes and physical surface settings. Imported primitives may appear as separate objects. USDZ requires a single material per mesh.
+- Auto retopology produced 1,536 quads for a target of 1,500. It works on closed meshes and can lose thin details. Clear face assignments before topology edits.
+- Existing tools include edge sliding, bridges with automatic alignment and manual twist, Bézier handles, mirror welding, shrinkwrap, Blueprint dimensions, painting and baking. See the [release notes](CHANGELOG.md) for new controls. Unchecked items remain open.

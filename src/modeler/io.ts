@@ -1,3 +1,4 @@
+import {setGroups,slotIds} from "./finishes";
 import {exportChannel} from "./anim";
 import { readBinding, validateBinding, exportDocument, skinnedNode } from "./skin";
 import { ancestors } from "./hierarchy";
@@ -138,7 +139,7 @@ export function materialFor(doc: Doc, obj: SceneObject): THREE.MeshStandardMater
   const src = doc.materials.find((m) => m.id === obj.materialId) ?? doc.materials[0];
   const baked=src?.useNodes?bakeMaterial(src):src;
   return new THREE.MeshPhysicalMaterial({
-    clearcoat:src?.clearcoat??0,iridescence:src?.iridescence??0,ior:src?.ior??1.45,transmission:src?.transmission??0,
+    clearcoatRoughness:src?.clearcoatRoughness??0,thickness:src?.thickness??(src?.transmission?.5:0),clearcoat:src?.clearcoat??0,iridescence:src?.iridescence??0,ior:src?.ior??1.45,transmission:src?.transmission??0,
     name: src?.name ?? "Material",
     opacity: src?.opacity ?? 1,
     transparent: (src?.opacity ?? 1) < 1,
@@ -182,9 +183,12 @@ export function buildExportRoot(doc: Doc, selected?: string[], preserveSkin = fa
     }
     const vertices: number[] = [];
     const geo = indexedGeometry(mesh, obj.smooth, binding ? vertices : undefined);
-    const id = obj.materialId ?? doc.materials[0]?.id ?? "";
-    const material = cache.get(id) ?? materialFor(doc, obj);
-    cache.set(id, material);
+    const list=setGroups(geo,mesh,obj).map(id=>{
+      const mat=cache.get(id)??materialFor(doc,{...obj,materialId:id})
+      cache.set(id,mat)
+      return mat
+    })
+    const material=list.length===1?list[0]:list;
     const threeMesh = binding
       ? skinnedNode(geo, material, binding, vertices, byId, nodes)
       : new THREE.Mesh(geo, material);
@@ -224,7 +228,7 @@ export async function exportUSDZ(doc:Doc,selected?:string[]){
  const root=buildExportRoot(doc,selected)
  try{
  const materials=new Map<THREE.MeshStandardMaterial,SceneObject>()
- root.traverse(x=>{if(x instanceof THREE.Mesh)materials.set(x.material,sources.get(x)!)})
+ root.traverse(x=>{if(x instanceof THREE.Mesh){if(Array.isArray(x.material))throw Error("Use GLB for per-face materials. USDZ requires one finish per mesh.");materials.set(x.material,sources.get(x)!)}})
  const loader=new THREE.TextureLoader()
  for(const [mat,o] of materials)await attachMaps(mat,doc.materials.find(m=>m.id===o.materialId)??doc.materials[0],loader)
  const bytes=await new USDZExporter().parseAsync(root)
@@ -246,9 +250,11 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[])
       if (node !== root) children.push(node);
     });
     for (const child of children) {
-      const material = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
+      const value = (child as THREE.Mesh).material as THREE.MeshStandardMaterial|THREE.MeshStandardMaterial[];
       const obj = sources.get(child)!;
-      const src = doc.materials.find((m) => m.id === obj.materialId) ?? doc.materials[0];
+      const ids=slotIds(obj)
+      for(const [i,material] of (Array.isArray(value)?value:[value]).entries()){
+      const src = doc.materials.find((m) => m.id === ids[i]) ?? doc.materials[0];
       if (material && !seen.has(material)) {
         seen.add(material);
         await attachMaps(material,src,loader);
@@ -258,6 +264,7 @@ export async function exportGLTF(doc: Doc, binary: boolean, selected?: string[])
           material.emissive.set(0);
           material.emissiveIntensity = 1;
         }
+      }
       }
       for (const clip of [{ name: obj.clipName ?? "Timeline", keys: obj.keyframes }, ...(obj.otherClips ?? [])]) {
         const tracks = clips.get(clip.name) ?? [];
@@ -342,9 +349,7 @@ function disposeRoot(root: THREE.Object3D) {
     const mesh = child as THREE.Mesh;
     mesh.geometry?.dispose?.();
     if (child instanceof THREE.SkinnedMesh) child.skeleton.dispose();
-    const mat = mesh.material;
-    if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-    else {
+    for (const mat of (Array.isArray(mesh.material)?mesh.material:[mesh.material])) {
       (mat as THREE.MeshStandardMaterial)?.map?.dispose();
       for(const k of ["normalMap","metalnessMap","roughnessMap","emissiveMap"] as const)(mat as THREE.MeshStandardMaterial)?.[k]?.dispose();
       mat?.dispose?.();
@@ -391,13 +396,14 @@ export function objectsFromGroup(
     const id = uid("obj");
     ids.set(child, id);
     let geoId: string | undefined;
-    let matId: string | undefined;
+    let matId: string | undefined,faceMaterials:SceneObject["faceMaterials"];
     if (mesh.isMesh) {
       const geo = mesh.geometry as THREE.BufferGeometry;
       const poly = geometryToPoly(geo);
       geoId = uid("geo");
       geometries[geoId] = { mesh: poly, rev: 1 };
-      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const readMaterial=(srcMat:THREE.Material)=>{
+      let matId:string|undefined;
       const color =
         srcMat && "color" in srcMat && srcMat.color ? `#${(srcMat.color as THREE.Color).getHexString()}` : "#d7b59a";
       const key = srcMat?.uuid ?? mesh.uuid;
@@ -409,7 +415,7 @@ export function objectsFromGroup(
           mapUrl: embedImage(surface?.map),
           normalUrl: embedImage(surface?.normalMap),
           roughnessUrl:embedImage(surface?.roughnessMap),metalnessUrl:embedImage(surface?.metalnessMap),emissionUrl:embedImage(surface?.emissiveMap),
-          transmission:surface?.transmission??0,ior:surface?.ior??1.5,clearcoat:surface?.clearcoat??0,iridescence:surface?.iridescence??0,
+          transmission:surface?.transmission??0,ior:surface?.ior??1.5,clearcoatRoughness:surface?.clearcoatRoughness??0,thickness:surface?.thickness??0,clearcoat:surface?.clearcoat??0,iridescence:surface?.iridescence??0,
           opacity: surface?.opacity ?? 1,
           emission: surface?.emissive ? "#" + surface.emissive.getHexString() : "#000000",
           emissionIntensity: surface?.emissiveIntensity ?? 0,
@@ -419,6 +425,16 @@ export function objectsFromGroup(
         matId = mat.id;
         matCache.set(key, matId);
         materials.push(mat);
+      }
+      return matId
+      }
+      const slots=(Array.isArray(mesh.material)?mesh.material:[mesh.material]).map(readMaterial)
+      matId=slots[0]
+      if(slots.length>1)for(const group of geo.groups){
+        const slot=slots[group.materialIndex??0]
+        if(!slot||slot===matId)continue
+        faceMaterials??={}
+        for(let i=group.start/3;i<Math.min(poly.faces.length,(group.start+group.count)/3);i++)faceMaterials[i]=slot
       }
     }
     const pos = child.position,
@@ -437,7 +453,7 @@ export function objectsFromGroup(
       visible: true,
       locked: false,
       geometryId: geoId,
-      materialId: matId,
+      materialId: matId,faceMaterials,
       modifiers: [],
       smooth: true,
       keyframes: [],
@@ -547,7 +563,7 @@ export async function importFile(
       const built = objectsFromGroup(gltf.scene, fps, gltf.animations);
       return {
         ...built,
-        note: "Imported glTF. Object hierarchy and transform clips imported. Four-weight skins supported. One UV channel. One material per mesh.",
+        note: "Imported glTF. Object hierarchy and transform clips imported. Four-weight skins supported. One UV channel. Multiple glTF primitives open as separate mesh parts.",
       };
     }
     if (/\.(obj|svg|dae|3mf|usd[acz]?)$/.test(name)){

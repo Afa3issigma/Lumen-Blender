@@ -1,3 +1,4 @@
+import {setGroups,slotIds} from "./finishes";
 import { initialBevel, previewBevel } from "./edgeBevel";
 import { createInfiniteGrid } from "./infiniteGrid";
 import {dimensionOverlay} from "./guides";
@@ -303,27 +304,27 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     return tex;
   }
 
-  function applyMaterial(mesh: THREE.Mesh, asset: MaterialAsset | undefined, state: LumenState) {
+  const sigs=new Map<string,unknown[]>();
+  function surface(asset: MaterialAsset | undefined, state: LumenState) {
     // Compare image URLs directly to avoid serializing large data URLs on every interaction.
     const sig = [state.shading, asset?.id, asset?.color, asset?.roughness, asset?.metalness,
       asset?.opacity, asset?.transmission, asset?.emission, asset?.emissionIntensity, asset?.ior,
-      asset?.clearcoat, asset?.iridescence, asset?.mapUrl, asset?.normalUrl, asset?.roughnessUrl,
+      asset?.clearcoatRoughness, asset?.thickness, asset?.clearcoat, asset?.iridescence, asset?.mapUrl, asset?.normalUrl, asset?.roughnessUrl,
       asset?.metalnessUrl, asset?.emissionUrl, asset?.useNodes && JSON.stringify([asset.nodes, asset.links])];
-    if (sig.every((value, i) => mesh.userData.matSig?.[i] === value)) return;
-    mesh.userData.matSig = sig;
+
     if (state.shading === "wire") {
-      mesh.material = wireInvisible;
-      return;
+      return wireInvisible;
     }
     if (state.shading === "solid") {
-      mesh.material = clay;
-      return;
+      return clay;
     }
     if (!asset) {
-      mesh.material = clay;
-      return;
+      return clay;
     }
+    const previous=sigs.get(asset.id)
     let mat = materials.get(asset.id);
+    if(mat && previous && sig.every((v,i)=>v===previous[i]))return mat
+    sigs.set(asset.id,sig)
     if (!mat) {
       mat = new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide });
       materials.set(asset.id, mat);
@@ -337,9 +338,10 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     mat.emissive.set(baked.emission || "#000000");
     mat.emissiveIntensity = baked.emissionIntensity;
     mat.transparent = mat.opacity < 0.999 || mat.transmission > 0.01;
-    mat.thickness = mat.transmission > 0 ? 0.5 : 0;
+    mat.thickness = mat.transmission > 0 ? asset.thickness??0.5 : 0;
     mat.ior=asset.ior??1.45;
     mat.clearcoat=asset.clearcoat??0;
+    mat.clearcoatRoughness=asset.clearcoatRoughness??0;
     mat.iridescence=asset.iridescence??0;
     mat.roughnessMap=asset.roughnessUrl?textureFrom(asset.roughnessUrl):null;
     mat.metalnessMap=asset.metalnessUrl?textureFrom(asset.metalnessUrl):null;
@@ -355,7 +357,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     } else mat.map = null;
     mat.normalMap = asset.normalUrl ? textureFrom(asset.normalUrl, false) : null;
     mat.needsUpdate = true;
-    mesh.material = mat;
+    return mat;
   }
 
   function fillGeometry(geometry: THREE.BufferGeometry, poly: PolyMesh, smooth: boolean, ao: boolean) {
@@ -415,7 +417,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const live=new Set(state.doc.materials.map(m=>m.id));
       for(const [id,m] of materials)if(!live.has(id)){
         if(m.map instanceof THREE.CanvasTexture)m.map.dispose();
-        m.dispose();materials.delete(id);
+        m.dispose();materials.delete(id);sigs.delete(id);
       }
     }
     if(textures.size>0){
@@ -482,22 +484,20 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const bevel = obj.id===state.activeId ? previewBevel(state)?.mesh : undefined;
       if (bevel) poly=bevel;
       const ao = state.shading === "rendered";
-      const rev = `${state.mode}|${evalKey}|${obj.smooth}|${state.shading}|${state.showTopology}`;
+      const rev = `${JSON.stringify(obj.faceMaterials)}|${obj.materialId}|${state.mode}|${evalKey}|${obj.smooth}|${state.shading}|${state.showTopology}`;
       if (entry.pickRev !== rev || entry.bevel !== bevel) {
         entry.bevel=bevel;
         fillGeometry(entry.mesh.geometry, {...poly,normalWeight:obj.normalWeight}, obj.smooth || state.shading !== "solid", ao);
+        setGroups(entry.mesh.geometry,poly,obj);
         entry.mesh.userData.triFace = entry.mesh.geometry.userData.triFace;
         entry.edges.geometry.dispose();
         entry.edges.geometry = edgeGeometry(poly);
         entry.pickRev = rev;
       }
       entry.mesh.visible = inView;
-      const matAsset = state.doc.materials.find((m) => m.id === obj.materialId);
-      applyMaterial(entry.mesh, matAsset, state);
-      if(state.mode==="sculpt"&&poly.mask)entry.mesh.material=maskedClay;
-      else if(entry.mesh.material===maskedClay){entry.mesh.userData.matSig=null;applyMaterial(entry.mesh,matAsset,state)}
-      const standard = entry.mesh.material as THREE.MeshStandardMaterial;
-      if (standard && "vertexColors" in standard) standard.vertexColors = ao || standard===maskedClay;
+      const slots=slotIds(obj).map(id=>surface(state.doc.materials.find(m=>m.id===id),state))
+      for(const standard of slots)standard.vertexColors=ao
+      entry.mesh.material=state.mode==="sculpt"&&poly.mask?maskedClay:slots.length===1?slots[0]:slots
       entry.edges.visible = inView && (state.shading === "wire" || state.shading === "solid" || state.mode === "edit" || state.showTopology);
       (entry.edges.material as THREE.LineBasicMaterial).color.set(state.shading === "wire" ? 0xd7d2ea : 0x24222c);
       syncHelper(entry, obj, state);
@@ -808,7 +808,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
     const delta = new THREE.Matrix4().copy(dragStart).invert().premultiply(current);
     const base = state.doc.geometries[obj.geometryId].mesh;
     const pos = vertStart.slice();
-    const weights = state.proportional ? proportionalWeights({ ...base, pos: vertStart }, state.selVerts, state.propRadius) : null;
+    const weights = state.proportional ? proportionalWeights({ ...base, pos: vertStart }, state.selVerts, state.propRadius,state.propFalloff) : null;
     const partners = state.symmetryX ? symmetryPartners({ ...base, pos: vertStart }, 0, 0.02) : null;
     const v = new THREE.Vector3();
     const applyIndex = (i: number, w: number, mirror: boolean) => {
@@ -1142,6 +1142,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
   function dab(hit:THREE.Intersection|null){
     const brush=paintStroke;
     if(!brush||!hit?.uv||hit.object!==brush.obj)return;
+    if(Array.isArray(brush.obj.material)&&brush.obj.material[hit.face?.materialIndex??0]!==brush.material){brush.last=undefined;return;}
     const s=useLumen.getState();
     const {ctx,tex,last}=brush;
     const x=THREE.MathUtils.euclideanModulo(hit.uv.x,1)*ctx.canvas.width,y=THREE.MathUtils.euclideanModulo(-hit.uv.y,1)*ctx.canvas.height;
@@ -1196,7 +1197,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const obj=state.doc.objects.find(o=>o.id===state.activeId);
       const asset=state.doc.materials.find(m=>m.id===obj?.materialId);
       const mat=asset&&materials.get(asset.id);
-      if(!obj?.geometryId || !asset || !mat || !hit?.uv || !(hit.object instanceof THREE.Mesh) || hit.object!==entries.get(obj.id)?.mesh || hit.object.material!==mat){
+      if(!obj?.geometryId || !asset || !mat || !hit?.uv || !(hit.object instanceof THREE.Mesh) || hit.object!==entries.get(obj.id)?.mesh || !(Array.isArray(hit.object.material)?hit.object.material[hit.face?.materialIndex??0]===mat:hit.object.material===mat)){
         state.setStatus("Paint on the active mesh in Material shading.");return;
       }
       if(!state.doc.geometries[obj.geometryId].mesh.uvs){state.setError("Unwrap the mesh in UV first.");return;}

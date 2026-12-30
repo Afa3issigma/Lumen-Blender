@@ -80,13 +80,14 @@ export default function Automate({ close }: { close: () => void }) {
         if (data.error) throw Error(data.error);
         const now = useLumen.getState();
         if (now.revision !== before.revision || now.doc !== before.doc) throw Error("Scene changed. Run again.");
-        const { doc, log, edited, selection, download } = data as ReturnType<typeof applyCommands>;
+        const { doc, log, edited, selection, download, pivot } = data as ReturnType<typeof applyCommands>;
         if (edited) now.beginChange();
         if (edited || selection)
           useLumen.setState({
             ...(edited
               ? { doc, revision: now.revision + 1, status: "Script applied.", playing: false, preview: false }
               : {}),
+            ...(pivot?{pivot:"cursor" as const}:{}),
             selVerts: selection?.selVerts ?? [],
             selEdges: selection?.selEdges ?? [],
             selFaces: selection?.selFaces ?? [],

@@ -1,3 +1,6 @@
+import { stack } from "./scriptStack";
+import { reparent, setOrigin } from "./arrangement";
+import { assignFaces } from "./finishes";
 import { bevelEdges, initialBevel, type Edge } from "./edgeBevel";
 import { catmullClark, extrudeFaces, edgeKey, edgeList } from "./mesh";
 import type { MaterialAsset, Elem } from "./types";
@@ -9,6 +12,13 @@ import { meshFromSpec, defaultSpec } from "./primitives";
 import { uid, type Doc, type Vec3, type PrimitiveSpec } from "./types";
 
 export const methods = [
+  ["modifier", "modifier(id, action, typeOrIndex, settings) — add, set, move, remove, apply"],
+  ["boolean", "boolean(id, target, operation) — add a live Boolean"],
+  ["parent", "parent(id, targetOrNull, keepWorld = true)"],
+  ["group", "group(ids, name, keepWorld = true) — parent under a new empty"],
+  ["origin", "origin(id, worldXYZ) — keep the static mesh in place"],
+  ["pivot", "pivot(worldXYZ) — move the 3D cursor and use it for transforms"],
+  ["finish", "finish(id, faceIndices, settings) — per-face material, null restores base"],
   [
     "material",
     "material(id, {color, roughness, metalness, opacity, transmission, emission, emissionIntensity, clearcoat, iridescence, ior})",
@@ -64,12 +74,14 @@ function finish(name: string, base: MaterialAsset | undefined, patch: unknown) {
           "emissionIntensity",
           "clearcoat",
           "iridescence",
+          "clearcoatRoughness",
+          "thickness",
           "ior",
         ].includes(k)
       )
         throw Error("Unknown material property: " + k);
       const min = k === "ior" ? 1 : 0,
-        max = k === "ior" ? 2.333 : k === "emissionIntensity" ? 10000 : 1;
+        max = k === "thickness" ? 5 : k === "ior" ? 2.333 : k === "emissionIntensity" ? 10000 : 1;
       if (!Number.isFinite(v) || v < min || v > max) throw Error(k + " must be between " + min + " and " + max);
       Object.assign(mat, { [k]: v });
     }
@@ -109,7 +121,16 @@ export function applyCommands(source: Doc, commands: unknown) {
   let total = 0;
   let edited = false;
   let selection: Selection | undefined;
-  let download = false;
+  let download = false,
+    pivot = false;
+  function resolve(ref: unknown) {
+    if (typeof ref !== "string") throw Error("Use an object ID, $last or @name.");
+    if (ref === "$last") return doc.objects.length > source.objects.length ? doc.objects.at(-1) : undefined;
+    if (!ref.startsWith("@")) return doc.objects.find((o) => o.id === ref);
+    const matches = doc.objects.filter((o) => o.name === ref.slice(1));
+    if (matches.length !== 1) throw Error("Expected one object named " + ref.slice(1));
+    return matches[0];
+  }
   for (const [index, command] of commands.entries()) {
     if (!Array.isArray(command)) throw Error("Invalid command.");
     const [op, a, b, c, d] = command;
@@ -173,12 +194,72 @@ export function applyCommands(source: Doc, commands: unknown) {
         });
         continue;
       }
-      const obj =
-        a === "$last" && doc.objects.length > source.objects.length
-          ? doc.objects.at(-1)
-          : doc.objects.find((o) => o.id === a);
+      if (op === "pivot") {
+        doc.cursor = vector(a);
+        pivot = true;
+        continue;
+      }
+      if (op === "group") {
+        if (!Array.isArray(a) || !a.length || (c !== undefined && typeof c !== "boolean"))
+          throw Error("Choose objects and a keep-world flag.");
+        const members = a.map(resolve);
+        const id = uid("obj");
+        doc.objects.push({
+          id,
+          name: label(b),
+          kind: "empty",
+          position: [0, 0, 0],
+          scale: [1, 1, 1],
+          rotation: [0, 0, 0],
+          parentId: null,
+          visible: true,
+          locked: false,
+          smooth: false,
+          modifiers: [],
+          keyframes: [],
+        });
+        for (const member of members) {
+          if (!member) throw Error("Missing group member.");
+          reparent(doc, member, id, c ?? true);
+        }
+        continue;
+      }
+      const obj = resolve(a);
       if (!obj || obj.locked) throw Error("Missing or locked object.");
       switch (op) {
+        case "parent": {
+          const parent = b === null ? null : resolve(b);
+          if (parent === undefined || (c !== undefined && typeof c !== "boolean"))
+            throw Error("Check parent and keep-world flag.");
+          reparent(doc, obj, parent?.id ?? null, c ?? true);
+          break;
+        }
+        case "origin":
+          setOrigin(doc, obj, vector(b));
+          break;
+        case "finish": {
+          const faces = b ?? (selection?.id === obj.id ? selection.selFaces : []);
+          const mat =
+            c === null
+              ? null
+              : finish(
+                  obj.name + " faces",
+                  doc.materials.find((m) => m.id === obj.materialId),
+                  c,
+                );
+          if (mat) doc.materials.push(mat);
+          assignFaces(doc, obj, faces, mat?.id);
+          break;
+        }
+        case "boolean":
+        case "modifier": {
+          const options = op === "boolean" ? { targetId: b, operation: c ?? "difference" } : d;
+          if (options?.targetId !== undefined) options.targetId = resolve(options.targetId)?.id;
+          total += stack(doc, obj, op === "boolean" ? "add" : b, op === "boolean" ? "boolean" : c, options);
+          if (total > 400000) throw Error("Stack exceeds the run budget.");
+          if (b === "apply" && selection?.id === obj.id) selection = undefined;
+          break;
+        }
         case "duplicate": {
           const geo = obj.geometryId && doc.geometries[obj.geometryId];
           if (!geo) throw Error("Choose a mesh to duplicate.");
@@ -217,6 +298,7 @@ export function applyCommands(source: Doc, commands: unknown) {
             break;
           }
           if (
+            obj.faceMaterials ||
             obj.cache ||
             obj.shapes?.length ||
             obj.skin ||
@@ -322,5 +404,5 @@ export function applyCommands(source: Doc, commands: unknown) {
       );
     }
   }
-  return { doc, log, edited, selection, download };
+  return { doc, log, edited, selection, download, pivot };
 }

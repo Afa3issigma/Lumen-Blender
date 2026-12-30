@@ -1,7 +1,7 @@
 import {generate} from "./generator";
 import {geometryGraph,shrinkwrap} from "./creation";
 import * as THREE from "three";
-import { ADDITION, Brush, DIFFERENCE, Evaluator, INTERSECTION } from "three-bvh-csg";
+import { ADDITION, Brush, SUBTRACTION, Evaluator, INTERSECTION } from "three-bvh-csg";
 import {
   arrayMesh,
   bevelAll,
@@ -19,6 +19,8 @@ import {
 import type { Modifier, SceneObject } from "./types";
 
 const evaluator = new Evaluator();
+evaluator.attributes=["position","normal"];
+evaluator.useGroups=false;
 
 function axisIndex(axis: Modifier["axis"]): 0 | 1 | 2 {
   if (axis === "y") return 1;
@@ -90,8 +92,8 @@ function toGeometry(mesh: PolyMesh): THREE.BufferGeometry {
 function applyBoolean(mesh: PolyMesh, mod: Modifier, resolveTarget: (id: string) => PolyMesh | null): PolyMesh {
   if (!mod.targetId) return mesh;
   const other = resolveTarget(mod.targetId);
-  if (!other || other.faces.length === 0 || mesh.faces.length === 0) return mesh;
-  const op = mod.operation === "union" ? ADDITION : mod.operation === "intersection" ? INTERSECTION : DIFFERENCE;
+  if (!other || other.faces.length === 0 || mesh.faces.length === 0) throw Error("Select a second mesh with faces for the Boolean.");
+  const op = mod.operation === "union" ? ADDITION : mod.operation === "intersection" ? INTERSECTION : SUBTRACTION;
   try {
     const brushA = new Brush(toGeometry(mesh));
     const brushB = new Brush(toGeometry(other));

@@ -150,7 +150,7 @@ export function exportDocument(doc: Doc, selected?: string[]): Doc {
 
 export function skinnedNode(
   geo: THREE.BufferGeometry,
-  material: THREE.Material,
+  material: THREE.Material | THREE.Material[],
   binding: JointBinding,
   vertices: number[],
   byId: Map<string, SceneObject>,

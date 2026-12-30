@@ -77,7 +77,7 @@ export type Bone = {
 
 export type MaterialNode = {
   id: string;
-  type: "output" | "color" | "value" | "noise" | "checker" | "mix";
+  type: "output" | "color" | "value" | "noise" | "checker" | "rings" | "wave" | "gradient" | "mix";
   x: number;
   y: number;
   color?: string;
@@ -108,6 +108,8 @@ export type MaterialAsset = {
   metalnessUrl?:string|null;
   emissionUrl?:string|null;
   clearcoat?:number;
+  clearcoatRoughness?:number;
+  thickness?:number;
   iridescence?:number;
   ior?:number;
   normalUrl?: string | null;
@@ -144,6 +146,7 @@ export type SceneObject = {
   geometryId?: string;
   metadata?: Record<string, unknown>;
   materialId?: string;
+  faceMaterials?: Record<number,string>;
   modifiers: Modifier[];
   smooth: boolean;
   normalWeight?: number;

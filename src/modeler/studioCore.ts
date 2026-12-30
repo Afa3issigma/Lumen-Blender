@@ -7,7 +7,7 @@ export const defaults = {
   width: 1280,
   height: 720,
   camera: "",
-  turntable:false,
+  turntable: false,
   orthographic: false,
   span: 6,
   transparent: false,
@@ -84,6 +84,7 @@ export type Asset = {
   tags: string;
   geometry: GeoAsset;
   material?: MaterialAsset;
+  finishes?: MaterialAsset[];
   object: SceneObject;
 };
 export function captureAsset(doc: Doc, o: SceneObject, name: string, tags: string): Asset {
@@ -109,6 +110,7 @@ export function captureAsset(doc: Doc, o: SceneObject, name: string, tags: strin
     name: object.name,
     tags,
     geometry,
+    finishes: doc.materials.filter((m) => Object.values(o.faceMaterials ?? {}).includes(m.id)),
     material: doc.materials.find((m) => m.id === o.materialId),
     object,
   });
@@ -122,6 +124,17 @@ export function insertAsset(doc: Doc, asset: Asset, linked: boolean) {
   if (a.material) {
     materialId = linked ? key : uid("mat");
     if (!doc.materials.some((m) => m.id === materialId)) doc.materials.push({ ...a.material, id: materialId });
+  }
+  if (a.object.faceMaterials) {
+    const mapping = new Map<string, string>();
+    for (const mat of a.finishes ?? []) {
+      const slot = linked ? key + "_" + mat.id : uid("mat");
+      if (!doc.materials.some((m) => m.id === slot)) doc.materials.push({ ...mat, id: slot });
+      mapping.set(mat.id, slot);
+    }
+    a.object.faceMaterials = Object.fromEntries(
+      Object.entries(a.object.faceMaterials).map(([face, old]) => [face, mapping.get(old)!]),
+    );
   }
   const id = uid("obj");
   doc.objects.push({
@@ -153,9 +166,13 @@ export function duplicateMaterials(doc: Doc) {
 export function mergeMaterials(doc: Doc) {
   const remap = duplicateMaterials(doc);
   for (const o of doc.objects) if (o.materialId && remap.has(o.materialId)) o.materialId = remap.get(o.materialId);
+  for (const o of doc.objects)
+    if (o.faceMaterials)
+      for (const [face, id] of Object.entries(o.faceMaterials)) o.faceMaterials[Number(face)] = remap.get(id) ?? id;
   doc.materials = doc.materials.filter((m) => !remap.has(m.id));
 }
 export function lodSource(doc: Doc, o: SceneObject) {
+  if (o.faceMaterials) throw Error("LOD reduction needs one finish per mesh.");
   if (!o.geometryId || o.skin || o.jointBinding || o.cache || o.shapes?.length)
     throw Error("Select an unrigged mesh without shape keys or simulation caches.");
   return evaluateMesh(o, doc);

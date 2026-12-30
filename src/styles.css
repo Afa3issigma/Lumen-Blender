@@ -394,7 +394,7 @@
 .studio .still{width:100%;max-height:220px;object-fit:contain;background:repeating-conic-gradient(#333 0 25%,#222 0 50%) 0/16px 16px}
 .studio p{overflow-wrap:anywhere}
 .studio b{display:block;margin:5px 0}
-.lm-workspaces{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;min-height:27px}
+.lm-workspaces{flex-wrap:nowrap;overflow-x:auto;min-height:27px}
 .lm-workspaces button{flex-shrink:0}
 .lm-workspaces button:nth-child(8){border-left:1px solid #585858}
 .lm-workspaces button:nth-child(n+8):not(.on){color:#b6dfe2}
@@ -423,3 +423,26 @@
 .lm-bevel output { min-width: 3ch; text-align: right; }
 .lm-bevel span { color: var(--color-muted); }
 .lm-automate input.lm-field { flex: 1 1 135px; min-width: 0; width: auto; }
+
+/* Keep native scrolling and leave high-contrast controls to the OS. */
+@media (forced-colors: none) {
+  @supports selector(::-webkit-scrollbar) {
+    *::-webkit-scrollbar { width: 10px; height: 10px; }
+    *::-webkit-scrollbar-track,
+    *::-webkit-scrollbar-corner { background: var(--color-bg); }
+    *::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+    *::-webkit-scrollbar-thumb {
+      background-color: var(--color-faint);
+      background-clip: padding-box;
+      border: 2px solid var(--color-bg);
+      border-radius: 10px;
+      min-width: 24px;
+      min-height: 24px;
+    }
+    *::-webkit-scrollbar-thumb:hover { background-color: var(--color-primary-2); }
+    *::-webkit-scrollbar-thumb:active { background-color: var(--color-primary); }
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: var(--color-faint) var(--color-bg); }
+  }
+}

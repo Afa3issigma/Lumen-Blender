@@ -1,0 +1,51 @@
+<link rel="icon" href="data:," />
+<body>
+  Checking…
+</body>
+<script type="module">
+  import { defaultDoc } from "../src/modeler/store";
+  import { applyCommands } from "../src/modeler/automate";
+  import { exportGLTF, importFile } from "../src/modeler/io";
+  import { bakeMaterial } from "../src/modeler/materials";
+  const source = defaultDoc(),
+    id = source.objects[0].id;
+  const { doc } = applyCommands(source, [
+    ["finish", id, [0, 2], { color: "#ef8800", clearcoat: 1, clearcoatRoughness: 0.35, iridescence: 0.7 }],
+    ["material", id, { color: "#3399cc", transmission: 0.65, thickness: 0.24 }],
+  ]);
+  let url;
+  HTMLAnchorElement.prototype.click = function () {
+    url = this.href;
+  };
+  for (const binary of [true, false]) {
+    await exportGLTF(doc, binary);
+    const blob = await (await fetch(url)).blob();
+    const result = await importFile(new File([blob], binary ? "test.glb" : "test.gltf"));
+    const coat = result.materials.find((m) => m.color === "#ef8800"),
+      glass = result.materials.find((m) => m.color === "#3399cc");
+    if (
+      coat?.clearcoatRoughness !== 0.35 ||
+      coat.iridescence !== 0.7 ||
+      glass?.transmission !== 0.65 ||
+      glass.thickness !== 0.24
+    )
+      throw Error("Missing surface properties " + JSON.stringify(result.materials).slice(0, 500));
+    const faces = result.objects.reduce((n, o) => n + (result.geometries[o.geometryId]?.mesh.faces.length ?? 0), 0);
+    if (faces !== 12) throw Error("Lost faces " + faces);
+  }
+  const patterns = new Set();
+  for (const type of ["wave", "gradient", "rings", "checker", "noise"]) {
+    const { mapCanvas } = bakeMaterial({
+      ...doc.materials[0],
+      useNodes: true,
+      nodes: [
+        { type, id: "a" },
+        { type: "output", id: "b" },
+      ],
+      links: [{ from: "a", to: "b", input: "color" }],
+    });
+    patterns.add(mapCanvas.toDataURL());
+  }
+  if (patterns.size !== 5) throw Error("Pattern mismatch");
+  document.body.textContent = "Passed";
+</script>

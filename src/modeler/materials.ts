@@ -14,6 +14,7 @@ export type BakedMaterial = {
 
 export const MATERIAL_PRESETS: { name: string; patch: Partial<MaterialAsset>; blurb: string }[] = [
   { name: "Clay", blurb: "Soft matte, easy to read in the viewport.", patch: { color: "#d7b59a", roughness: 0.86, metalness: 0, opacity: 1, transmission: 0, emission: "#000000", emissionIntensity: 0 } },
+  {name:"Pearl",blurb:"Iridescent finish with a glossy coat.",patch:{color:"#e2ddff",roughness:.24,metalness:.14,iridescence:.92,clearcoat:1,clearcoatRoughness:.09,ior:1.55,opacity:1,transmission:0,emission:"#000000",emissionIntensity:0}},
   { name: "Plastic", blurb: "Smooth colored plastic.", patch: { color: "#8ea4b4", roughness: 0.32, metalness: 0, opacity: 1, transmission: 0, emission: "#000000", emissionIntensity: 0 } },
   { name: "Brushed metal", blurb: "Gray metal with a little roughness.", patch: { color: "#c5ccd4", roughness: 0.38, metalness: 1, opacity: 1, transmission: 0, emission: "#000000", emissionIntensity: 0 } },
   { name: "Gold", blurb: "Warm metallic gold.", patch: { color: "#e0b44a", roughness: 0.28, metalness: 1, opacity: 1, transmission: 0, emission: "#000000", emissionIntensity: 0 } },
@@ -69,9 +70,10 @@ function hash(ix: number, iy: number): number {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
 }
 
+const pattern=(node:MaterialNode)=>["noise","checker","wave","rings","gradient"].includes(node.type)
 function paintPattern(node: MaterialNode): HTMLCanvasElement | null {
   if (typeof document === "undefined") return null;
-  if (node.type !== "noise" && node.type !== "checker") return null;
+  if (!pattern(node)) return null;
   const canvas = document.createElement("canvas");
   canvas.width = 128;
   canvas.height = 128;
@@ -84,7 +86,10 @@ function paintPattern(node: MaterialNode): HTMLCanvasElement | null {
   for (let y = 0; y < 128; y++) {
     for (let x = 0; x < 128; x++) {
       let t = 0;
-      if (node.type === "checker") {
+      if(node.type==="gradient")t=(x/128*scale)%1
+      else if(node.type==="wave")t=.5+.5*Math.sin(Math.PI*2*(x/128*scale+.24*Math.sin(y*Math.PI/32)))
+      else if(node.type==="rings")t=.5+.5*Math.cos(Math.PI*2*scale*Math.hypot(x-64,y-64)/64)
+      else if (node.type === "checker") {
         const cx = Math.floor((x / 128) * scale);
         const cy = Math.floor((y / 128) * scale);
         t = (cx + cy) % 2 === 0 ? 0 : 1;
@@ -131,7 +136,7 @@ export function bakeMaterial(mat: MaterialAsset): BakedMaterial {
   if (colorLink) {
     const node = colorLink.from;
     if (node.type === "color" && node.color) base.color = node.color;
-    if (node.type === "noise" || node.type === "checker") {
+    if (pattern(node)) {
       base.mapCanvas = paintPattern(node);
       base.color = "#ffffff";
     }
@@ -142,7 +147,7 @@ export function bakeMaterial(mat: MaterialAsset): BakedMaterial {
       const c0 = colors[0]?.type === "color" ? colors[0].color || "#888" : "#888888";
       const c1 = colors[1]?.type === "color" ? colors[1].color || "#ffffff" : a?.color || "#ffffff";
       base.color = mixHex(c0, c1, node.factor ?? 0.5);
-      if (typeof document!=="undefined" && colors.some(c=>c.type==="noise"||c.type==="checker")) {
+      if (typeof document!=="undefined" && colors.some(pattern)) {
         const canvas=document.createElement("canvas");
         canvas.width=canvas.height=128;
         const ctx=canvas.getContext("2d")!;

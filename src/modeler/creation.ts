@@ -228,3 +228,50 @@ export function geometryGraph(base: PolyMesh, nodes: GeoNode[], output: number) 
   }
   return evaluate(output);
 }
+
+// Interpolate matched boundary sections and scale intermediate rings
+// about their own centroids. The original end loops stay welded.
+export function loft(m: PolyMesh, edges: Edge[], twist: number, steps: number, bulge: number) {
+  if (
+    !Number.isInteger(steps) ||
+    steps < 1 ||
+    steps > 48 ||
+    !Number.isInteger(twist) ||
+    !Number.isFinite(bulge) ||
+    Math.abs(bulge) > 0.95
+  )
+    throw Error("Use 1–48 sections, whole twist and a profile within ±95%.");
+  const linked = bridge(m, edges, twist),
+    bands = linked.faces.slice(m.faces.length);
+  const out = cloneMesh(m),
+    n = bands.length;
+  if (m.pos.length / 3 + n * (steps - 1) > 400000) throw Error("Reduce loft sections.");
+  let row = bands.map((f) => f[1]);
+  for (let j = 1; j <= steps; j++) {
+    const t = j / steps;
+    const positions = bands.map((f) => new T.Vector3(...lerp(point(m, f[1]), point(m, f[2]), t)));
+    const center = positions.reduce((p, q) => p.add(q), new T.Vector3()).multiplyScalar(1 / n);
+    const next = bands.map((f, i) => {
+      if (j === steps) return f[2];
+      const p = positions[i]
+        .sub(center)
+        .multiplyScalar(1 + bulge * Math.sin(t * Math.PI))
+        .add(center);
+      out.pos.push(...p.toArray());
+      if (out.mask && m.mask) out.mask.push(m.mask[f[1]] * (1 - t) + m.mask[f[2]] * t);
+      return out.pos.length / 3 - 1;
+    });
+    row.forEach((v, i) => {
+      const k = (i + 1) % n;
+      out.faces.push([row[k], v, next[i], next[k]]);
+      out.uvs?.push([
+        [(i + 1) / n, (j - 1) / steps],
+        [i / n, (j - 1) / steps],
+        [i / n, t],
+        [(i + 1) / n, t],
+      ]);
+    });
+    row = next;
+  }
+  return out;
+}

@@ -55,6 +55,7 @@ export function bevelEdges(mesh: PolyMesh, edges: Edge[], { width, segments, pro
   const point = (v: number) => new Vector3().fromArray(mesh.pos, v * 3);
   const replacements = new Map<string, number[]>(),
     ends = new Map<string, number[]>();
+  const caps: number[][] = [];
   const weights = new Map<number, Map<number, number>>();
   const endpoint = (v: number, w: number) => ends.get(v + ":" + w)!;
   for (const [v, ring] of corners) {
@@ -71,13 +72,65 @@ export function bevelEdges(mesh: PolyMesh, edges: Edge[], { width, segments, pro
       throw Error("Bevel requires a solid corner.");
     const chosen = [...neighbors].filter((w) => cut(v, w));
     if (!chosen.length) throw Error("Selection contains a missing edge.");
-    if (chosen.length > 2) throw Error("Select at most two edges per corner, or use Bevel all.");
+
     const base = point(v),
       lengths = new Map<number, number>();
     for (const n of neighbors) {
       const len = base.distanceTo(point(n));
       if (width >= len / 2) throw Error("Reduce width below half the shortest adjacent edge.");
       lengths.set(n, len);
+    }
+    if (chosen.length === 3) {
+      // Each incident face contributes one inset vertex. The three strips
+      // share these vertices and meet along a rounded triangle fan.
+      const add = (factors: Map<number, number>, id = out.pos.length / 3) => {
+        const p = base.clone();
+        let mask = mesh.mask?.[v] ?? 0;
+        for (const [n, t] of factors) {
+          p.addScaledVector(point(n).sub(base), t);
+          if (mesh.mask) mask += (mesh.mask[n] - mesh.mask[v]) * t;
+        }
+        p.toArray(out.pos, 3 * id);
+        if (out.mask) out.mask[id] = mask;
+        weights.set(id, factors);
+        return id;
+      };
+      const fraction = (n: number, t: number) => (width * t) / lengths.get(n)!;
+      for (const [i, c] of ring.entries()) {
+        const id = add(
+          new Map([
+            [c.prev, fraction(c.prev, 1)],
+            [c.next, fraction(c.next, 1)],
+          ]),
+          i === 0 ? v : undefined,
+        );
+        replacements.set(c.face + ":" + v, [id]);
+      }
+      const center = add(
+        new Map(chosen.map((n) => [n, fraction(n, ((1 - profile) * 2) / 3 + profile * (1 - 1 / Math.sqrt(3)))])),
+      );
+      for (const c of ring) {
+        const other = ring.find((x) => x.prev === c.next)!;
+        const arc = [replacements.get(c.face + ":" + v)![0]];
+        for (let k = 1; k < segments; k++) {
+          const t = k / segments,
+            den = (1 - t) ** 2 + t * t + Math.SQRT2 * (1 - t) * t;
+          const blend = (u: number) => (1 - profile) * u + (profile * u * u) / den;
+          arc.push(
+            add(
+              new Map([
+                [c.next, fraction(c.next, 1)],
+                [c.prev, fraction(c.prev, blend(1 - t))],
+                [other.next, fraction(other.next, blend(t))],
+              ]),
+            ),
+          );
+        }
+        arc.push(replacements.get(other.face + ":" + v)![0]);
+        ends.set(v + ":" + c.next, arc);
+        for (let k = 0; k < segments; k++) caps.push([center, arc[k + 1], arc[k]]);
+      }
+      continue;
     }
     const first = ring.find((c) => c.next === chosen[0])!;
     // Start on the face containing the directed edge v -> chosen[0].
@@ -173,6 +226,12 @@ export function bevelEdges(mesh: PolyMesh, edges: Edge[], { width, segments, pro
       );
     }
   }
+  for (const cap of caps)
+    addFace(cap, [
+      [0.5, 1],
+      [0, 0],
+      [1, 0],
+    ]);
   if (mesh.seams) out.seams = [...seams];
   const error = validateMesh(out);
   if (error) throw Error(error);
@@ -190,6 +249,7 @@ export function previewBevel(s: LumenState): Preview | undefined {
   }
   const obj = s.doc.objects.find((o) => o.id === s.activeId);
   if (!obj?.geometryId) return;
+  if (obj.faceMaterials) return { error: "Clear face finishes before beveling." };
   const asset = s.doc.geometries[obj.geometryId];
   if (
     obj.locked ||

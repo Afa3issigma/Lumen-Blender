@@ -1308,7 +1308,7 @@ export function meshFromBuffers(positions: ArrayLike<number>, index: ArrayLike<n
   return weld({ pos, faces }, 1e-5);
 }
 
-export function proportionalWeights(mesh: PolyMesh, selected: number[], radius: number): Map<number, number> {
+export function proportionalWeights(mesh: PolyMesh, selected: number[], radius: number, falloff="smooth"): Map<number, number> {
   const weights = new Map<number, number>();
   if (radius <= EPS) {
     for (const i of selected) weights.set(i, 1);
@@ -1327,7 +1327,7 @@ export function proportionalWeights(mesh: PolyMesh, selected: number[], radius: 
     }
     if (best <= radius) {
       const t = 1 - best / radius;
-      weights.set(i, t * t * (3 - 2 * t));
+      weights.set(i,falloff==="constant"?1:falloff==="linear"?t:falloff==="sharp"?t*t:t*t*(3-2*t));
     }
   }
   for (const i of selected) weights.set(i, 1);

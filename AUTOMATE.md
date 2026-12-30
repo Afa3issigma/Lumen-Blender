@@ -47,7 +47,7 @@ lumen.material("$last", { emission: "#ff8844", emissionIntensity: 3, metalness: 
 lumen.exportGLB();
 ```
 
-Use zero-based vertex pairs for edges. Pass an explicit array to `bevel` or use `null` after `select` in the same run. Width measures local distance along adjacent edges. It must be positive and below half the shortest edge touching either endpoint. Each endpoint needs three consistently wound faces meeting at a solid corner, with at most two selected edges. Use 1–16 segments and profile 0–1. One segment gives a straight chamfer. The defaults are 0.1, 3 and 0.5. Existing face UVs are interpolated. Each new strip has its own unit UV rectangle, so repack before baking.
+Use zero-based vertex pairs for edges. Pass an explicit array to `bevel` or use `null` after `select` in the same run. Width measures local distance along adjacent edges. It must be positive and below half the shortest edge touching either endpoint. Each endpoint needs three consistently wound faces meeting at a solid corner, with up to three selected edges. Use 1–16 segments and profile 0–1. One segment gives a straight chamfer. The defaults are 0.1, 3 and 0.5. Existing face UVs are interpolated. Each new strip has its own unit UV rectangle, so repack before baking.
 
 ```js
 lumen.primitive("cube", "Raised block", [0, 3, 0]);
@@ -87,6 +87,36 @@ A final selection opens in Edit mode. Geometry commands clear consumed selection
 | `log(value)` | Print a JSON value. Also available as `console.log(value)` |
 
 Use synchronous JavaScript. QuickJS runs with a 32 MiB memory limit, a default 1.5 second execution deadline, and no browser, file, or network API. Commands and log entries must be JSON-compatible. A run may queue 1,000 entries, generate 400,000 vertices and return 4 million characters. Validation errors discard all edits. In the editor, choose a script limit from 0.5 to 5 seconds. **Cancel run** terminates the worker before it commits edits. **Find macros** filters saved names in this browser.
+
+## Modeling and materials in 2.2
+
+Run [assembly.js](examples/assembly.js) in a fresh scene. Commands accept an object ID, `"$last"` or `"@Name"` when that name identifies exactly one object. The scene snapshot stays unchanged during a run.
+
+| Command | Effect |
+| --- | --- |
+| `finish(id, faces, settings)` | Assign an independent material to base faces. Use null for settings to restore the base. A null face list uses the script selection. |
+| `modifier(id, "add", type, options)` | Append an enabled modifier. Options use the fields below. |
+| `modifier(id, "set", index, options)` | Change settings or set `enabled` to false. Indices start at zero. |
+| `modifier(id, "move", index, destination)` | Move to another existing stack position. |
+| `modifier(id, "remove", index)` | Remove one modifier. |
+| `modifier(id, "apply", index)` | Bake the enabled stack through this position. Protected geometry or loss of UVs, masks or seams stops the run. |
+| `boolean(id, target, operation)` | Append a live union, difference or intersection. The target remains visible and editable. |
+| `parent(id, parentId, keepWorld)` | Parent or detach with null. The default preserves the current world transform on static objects. False keeps local transforms. |
+| `group(ids, name, keepWorld)` | Parent the objects to a new empty at the origin. The empty becomes $last. |
+| `origin(id, worldXYZ)` | Move a static mesh origin while preserving world geometry. Apply modifiers and unparent children first. |
+| `pivot(worldXYZ)` | Set the cursor and switch to its transform pivot in the editor. |
+
+Supported stacks include subsurf (levels), mirror (axis), array (count, offset), bevel (amount, segments, profile), solidify (thickness), smooth (strength, iterations), decimate (ratio), displace (strength, scale), triangulate, deform (axis, deform, angle), shrinkwrap (targetId, strength, amount) and boolean (targetId, operation). Surface settings include clearcoatRoughness from 0 to 1 and thickness from 0 to 5. Apply topology-changing modifiers before assigning face finishes.
+
+```js
+lumen.primitive("cube", "Block", [4, 0, 0]);
+lumen.primitive("cube", "Cutter", [4.8, 0.4, 0.3]);
+lumen.boolean("@Block", "@Cutter", "difference");
+lumen.modifier("@Block", "apply", 0);
+lumen.move("@Cutter", [8, 0, 0]);
+lumen.origin("@Block", [4, -1, 0]);
+lumen.pivot([4, -1, 0]);
+```
 
 ## Batch processing
 

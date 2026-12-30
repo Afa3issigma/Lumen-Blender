@@ -1,6 +1,9 @@
+import { Retopo } from "./Retopo";
+import { loft } from "./creation";
 import { useState } from "react";
 import { Vector3, Matrix4 } from "three";
 import { useLumen } from "./store";
+import { snapVertices } from "./snapVertices";
 import { objectMatrixElements } from "./evaluate";
 import { bridge, initialPath, slide, type GeoNode } from "./creation";
 import { cutPlane, edgeKey } from "./mesh";
@@ -140,8 +143,11 @@ export function GeometryEditor({ mod }: { mod: Modifier }) {
 
 export function Modeling({ obj }: { obj: SceneObject }) {
   const s = useLumen(),
+    [target, setTarget] = useState(""),
     [ratio, setRatio] = useState(0.25),
     [twist, setTwist] = useState(0),
+    [steps, sections] = useState(6),
+    [bulge, profile] = useState(0),
     [axis, setAxis] = useState(0),
     [offset, setOffset] = useState(0),
     [unit, setUnit] = useState(1);
@@ -173,6 +179,36 @@ export function Modeling({ obj }: { obj: SceneObject }) {
         </select>
       </label>
       <small>Two vertices or selected edges · 1 unit = 1 m</small>
+      {s.elem === "vert" && (
+        <details>
+          <summary>Surface snap</summary>
+          <select
+            className="lm-field"
+            aria-label="Snap surface"
+            value={target}
+            onChange={(e) => setTarget(e.target.value)}
+          >
+            <option value="">Choose a surface</option>
+            {s.doc.objects
+              .filter((o) => o.id !== obj.id && o.geometryId)
+              .map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+          </select>
+          <button
+            className="lm-chip"
+            disabled={!target || !s.selVerts.length}
+            onClick={() =>
+              s.editMesh((m) => snapVertices(s.doc, obj, m, target, s.selVerts), "Snapped vertices to surface.")
+            }
+          >
+            Snap selected vertices
+          </button>
+        </details>
+      )}
+      <Retopo key={obj.id} obj={obj} />
       {s.elem === "edge" && (
         <>
           <label className="lm-row">
@@ -201,6 +237,31 @@ export function Modeling({ obj }: { obj: SceneObject }) {
           <button className="lm-chip" onClick={() => s.editMesh((m) => bridge(m, s.selEdges, twist), "Bridged loops.")}>
             Bridge loops
           </button>
+          <details>
+            <summary>Loft between loops</summary>
+            <p>Choose two equal boundary loops. Twist adjusts their alignment.</p>
+            <label className="lm-row">
+              Sections
+              <input type="number" min="1" max="48" value={steps} onChange={(e) => sections(+e.target.value)} />
+            </label>
+            <label className="lm-row">
+              Bulge {Math.round(bulge * 100)}%
+              <input
+                type="range"
+                min="-.95"
+                max=".95"
+                step=".01"
+                value={bulge}
+                onChange={(e) => profile(+e.target.value)}
+              />
+            </label>
+            <button
+              className="lm-chip"
+              onClick={() => s.editMesh((m) => loft(m, s.selEdges, twist, steps, bulge), "Lofted boundary loops.")}
+            >
+              Create loft
+            </button>
+          </details>
           {[true, false].map((mark) => (
             <button
               className="lm-chip"

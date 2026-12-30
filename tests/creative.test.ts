@@ -40,11 +40,6 @@ test("Unsupported selections and oversized widths leave the base untouched", () 
   const cube = createCube();
   for (const edges of [
     [[0, 7]],
-    [
-      [0, 1],
-      [0, 3],
-      [0, 4],
-    ],
     [[0, 0]],
     [],
   ])

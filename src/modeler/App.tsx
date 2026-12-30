@@ -1,3 +1,5 @@
+import {setOrigin,reparent} from "./arrangement";
+import {FaceFinishes} from "./FaceFinishes";
 import { BevelPanel } from "./BevelPanel";
 import {Signature,Lessons,TrialBar,RecipeControls} from "./Signature";
 import {startTrial} from "./store";
@@ -657,6 +659,7 @@ function Outliner() {
 function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
   const s = useLumen();
   const obj = s.doc.objects.find((o) => o.id === s.activeId);
+  const [keepWorld,keep]=useState(true)
   if (!obj) return <p className="lm-muted">Nothing selected.</p>;
   const setNum = (axis: 0 | 1 | 2, value: string, channel: "position" | "rotation" | "scale") => {
     const next = [...obj[channel]] as Vec3;
@@ -666,6 +669,13 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
   return (
     <Fragment>
       <Fold title={obj.name}>
+        <details><summary>Parent and pivot</summary>
+        <label className="lm-row"><input type="checkbox" checked={keepWorld} onChange={e=>keep(e.target.checked)}/>Keep world transform</label>
+        <select aria-label="Parent object" className="lm-field" value={obj.parentId??""} onChange={e=>{const parent=e.target.value||null;s.editDoc(d=>reparent(d,d.objects.find(x=>x.id===obj.id)!,parent,keepWorld),"Updated parent.")}}>
+        <option value="">No parent</option>{s.doc.objects.filter(o=>o.id!==obj.id).map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select>
+        <button className="lm-chip" onClick={()=>s.patchUi({pivot:"cursor"})}>Use cursor pivot</button>
+        {obj.geometryId&&<button className="lm-chip" onClick={()=>s.editDoc(d=>setOrigin(d,d.objects.find(x=>x.id===obj.id)!,d.cursor),"Moved origin.")}>Origin to cursor</button>}
+        </details>
         {obj.kind==="mesh" && <><label className="lm-row"><input type="checkbox" checked={obj.smooth} onChange={e=>s.setSmooth(e.target.checked)}/> Smooth shading</label>{obj.smooth&&<label className="lm-row">Area weight {obj.normalWeight??1}<input type="range" min="0" max="3" step=".1" value={obj.normalWeight??1} onChange={e=>{const n=+e.target.value;s.editDoc(doc=>{doc.objects.find(o=>o.id===obj.id)!.normalWeight=n},"Updated normal weighting.")}}/></label>}</>}
         <input className="lm-field" value={obj.name} onChange={(e) => s.rename(obj.id, e.target.value)} />
         <p className="lm-muted">{obj.kind === "mesh" ? "Move, rotate, and scale use the gizmo in the view." : "This object affects the scene but is not a mesh."}</p>
@@ -743,6 +753,7 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
       )}
       {s.mode === "edit" && (
         <Fold title="Edit selection">
+          {s.elem==="face"&&<FaceFinishes/>}
           {obj.kind==="mesh" && <Modeling obj={obj}/>}
           {s.elem==="vert" && (obj.jointBinding || obj.skin) && <WeightEditor key={obj.id} obj={obj}/>}
           <div style={{ display: "flex", gap: 6 }}>
@@ -766,8 +777,9 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
             <button type="button" className="lm-mini" onClick={s.separateSelected}>Separate</button>
           </div>
           <label className="lm-row"><input type="checkbox" checked={s.proportional} onChange={(e) => s.patchUi({ proportional: e.target.checked })} /> Proportional edit</label>
+          {s.mode==="edit"&&<label className="lm-row">Falloff<select className="lm-field" value={s.propFalloff??"smooth"} onChange={e=>s.patchUi({propFalloff:e.target.value as typeof s.propFalloff})}>{["smooth","linear","sharp","constant"].map(v=><option key={v}>{v}</option>)}</select></label>}
           <label className="lm-row"><input type="checkbox" checked={s.symmetryX} onChange={(e) => s.patchUi({ symmetryX: e.target.checked })} /> X symmetry</label>
-          <label className="lm-row">Loop cut {Math.round(s.cutRatio*100)}% <input type="range" min="0.05" max="0.95" step="0.05" value={s.cutRatio} onChange={e=>s.patchUi({cutRatio:Number(e.target.value)})}/></label>
+          <label className="lm-row">Loop cut {(s.cutRatio*100).toFixed(1)}% <input type="range" min="0.05" max="0.95" step="0.001" value={s.cutRatio} onChange={e=>s.patchUi({cutRatio:Number(e.target.value)})}/></label>
           <label className="lm-row"><input type="checkbox" checked={s.snapGrid} onChange={(e) => s.patchUi({ snapGrid: e.target.checked })} /> Grid snap</label>
           <label className="lm-row"><input type="checkbox" checked={s.snapVert} onChange={(e) => s.patchUi({ snapVert: e.target.checked })} /> Vertex snap</label>
         </Fold>
@@ -819,6 +831,7 @@ function MaterialPanel({ materialId }: { materialId: string }) {
   const set = (patch: Parameters<typeof s.updateMaterial>[1]) => s.updateMaterial(mat.id, patch);
   return (
     <Fragment>
+      <FaceFinishes/>
       <ReferencePlane/>
       <Fold title="One-click looks">
         <div className="lm-presets">
