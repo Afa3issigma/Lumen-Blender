@@ -1,0 +1,167 @@
+# Lumen development priorities after 2.0.1
+
+**Handoff for the Codex chat developing Lumen**  
+Baseline reviewed at [Lumen](https://lumen-blender-web.vercel.app/) • General-purpose browser-based 3D editor
+
+## Where to start
+
+The biggest opportunity is to let scripts perform the same edits as the interactive tools. Keep the beginner workflow simple and expose advanced controls when needed. Use the existing editor operations for both interfaces wherever possible.
+
+If time is limited, prioritize these five outcomes in order.
+
+1. Expand the JavaScript API so users can automate an entire modeling task.
+2. Let artists bevel individual edges and shape surfaces precisely.
+3. Give artists control over materials and studio lighting.
+4. Preserve rigs, animation clips and timing across imports and exports.
+5. Optimize geometry and keep the editor responsive during heavy operations.
+
+The eight sections below rank work by area. Within each section, start at the top. Address confirmed data loss before adding features, regardless of section. The checklist describes desired outcomes. Some may already work in the current build. Verify them before writing replacement code. Check an item off when tested and record any remaining limits.
+
+## Evidence from testing
+
+| Test | Observation | Follow-up |
+|---|---|---|
+| Kestrel car, 2.0.1 | Automate created the model with custom meshes, independent colors and scaling. The saved project reopened with 7,369 base vertices, 13,374 triangles and nine materials. | Keep this workflow as a regression test. |
+| Inspector, 2.0.1 | Inspector flagged 674 inward-facing body faces. After correcting the script’s winding and rebuilding, Inspector reported no issues in its checks. | Preserve face selection and winding diagnostics. Add separate intersection checks. |
+| GLB export, 2.0.1 | Khronos validation reported zero errors and nine warnings about emissive strength on materials with zero emission. The GLB had 23,150 vertices. | Omit ineffective emission settings. Explain vertex splits before trying to remove them. UV seams and hard normals can require splits. |
+| Animated character, earlier 1.3.0 test | All three clips and eight images survived. At 24 fps a walk track went from 73 samples to 27, changing duration from 1.090 s to about 1.083 s. | Retest on the current build before calling this an outstanding bug. Compare time stamps and poses as well as clip counts. |
+
+The car is a test case. Keep all tools usable with arbitrary scenes. If the earlier files are available, use Kestrel.js, Kestrel.lumen, Kestrel.glb and Devin-Farmen.glb. Otherwise use equivalent test scenes. No external files are required to understand this brief.
+
+## Priority 1 — Automation API
+
+- [ ] Set roughness, metalness, opacity, transmission and emission through scripts.
+- [ ] Select vertices, edges and faces programmatically.
+- [ ] Add, configure, reorder, disable and apply modifiers.
+- [ ] Script bevels, extrusions and subdivisions.
+- [ ] Script Boolean operations with useful error messages.
+- [ ] Duplicate and delete objects.
+- [ ] Parent and group objects with a choice to preserve world transforms.
+- [ ] Set origins and custom pivots.
+- [ ] Position cameras and configure lights.
+- [ ] Assign UV coordinates and textures.
+- [ ] Create and name animation clips from scripts.
+- [ ] Support programmatic import and export with explicit file access.
+- [ ] Make execution limits configurable within safe bounds and allow cancellation.
+- [ ] Provide a persistent, searchable script library.
+- [ ] Report errors with line numbers, failing commands and affected objects.
+- [ ] Support headless modeling and batch export.
+
+**First test** — Run a script that creates a mesh, bevels selected edges, assigns two finishes, duplicates the mesh and exports the result. Verify one Undo removes the successful run. A failed or cancelled run should leave the previous scene intact. Keep existing scripts using $last, lumen.mesh and lumen.color working.
+
+## Priority 2 — Advanced modeling
+
+- [ ] Bevel individual selected edges.
+- [ ] Adjust bevel width, segment count and profile with a live preview.
+- [ ] Add precise loop cuts and edge sliding.
+- [ ] Bridge edge loops with twist and alignment controls.
+- [ ] Edit Bézier curves and their handles.
+- [ ] Loft surfaces between cross-sections.
+- [ ] Edit with non-destructive symmetry and centerline welding.
+- [ ] Offer proportional editing with multiple falloff types.
+- [ ] Add automatic retopology with a target density.
+- [ ] Add shrinkwrap and surface snapping.
+- [ ] Support weighted normals and smoothing groups.
+- [ ] Control crease strength for subdivision.
+- [ ] Align reference images and adjust their opacity.
+- [ ] Enter exact dimensions and units.
+
+**First test** — Bevel two adjacent edges of a cube, vary the profile, undo, redo and reopen the project. Unselected edges should retain their intended shape.
+
+## Priority 3 — Materials and rendering
+
+- [ ] Add studio lighting presets and adjustable HDRI environments.
+- [ ] Assign materials per face.
+- [ ] Support clearcoat with independent roughness.
+- [ ] Support iridescent and pearlescent finishes.
+- [ ] Improve glass, transmission and refraction.
+- [ ] Project decals onto curved surfaces.
+- [ ] Expand procedural material nodes.
+- [ ] Paint directly onto textured meshes.
+- [ ] Bake textures and preview the result before export.
+- [ ] Improve reflections and contact shadows.
+- [ ] Make ambient occlusion adjustable.
+- [ ] Add depth of field and bloom.
+- [ ] Offer high-quality offline rendering.
+- [ ] Render turntables with consistent lighting and framing.
+
+**First test** — Compare matte paint, polished metal and glass on the same model under two lighting presets. Reopen the project and check export fidelity in an independent viewer. Warn about unsupported effects.
+
+## Priority 4 — Rigging and animation
+
+- [ ] Preserve source sample times and clip duration unless the user requests resampling.
+- [ ] Create, edit and switch between independent animation clips.
+- [ ] Export individual clips.
+- [ ] Expand inverse kinematics with pole targets and chain controls.
+- [ ] Improve automatic weights and manual weight painting.
+- [ ] Support bone constraints and joint rotation limits.
+- [ ] Mirror rigs and weights.
+- [ ] Add a graph editor with editable interpolation curves.
+- [ ] Blend animations with adjustable transitions.
+- [ ] Create reusable pose libraries.
+- [ ] Retarget animations between compatible rigs.
+- [ ] Expand shape keys and animated shape weights.
+
+**First test** — Import a model with three clips using different sample rates. Export unchanged at a project setting of 24 fps. Compare source times, rotations, clip lengths and poses. Test a skinned model separately from one animated through rigid parts.
+
+## Priority 5 — Performance and stability
+
+- [ ] Reduce viewport stalls during geometry generation.
+- [ ] Move expensive geometry work to Web Workers where useful.
+- [ ] Make heavy operations cancellable with visible progress.
+- [ ] Instance repeated geometry on the GPU.
+- [ ] Adapt viewport quality without changing final output.
+- [ ] Offer optional WebGPU rendering with a WebGL fallback.
+- [ ] Release unused resources in large projects.
+- [ ] Store incremental undo history where practical.
+- [ ] Generate levels of detail with silhouette preservation.
+- [ ] Extend real-time performance diagnostics with frame time and memory estimates.
+
+**First test** — Benchmark one large mesh and a scene with many repeated objects separately. Record input delay, peak memory and undo time on the same device before and after changes. Check cancellation and scene recovery.
+
+## Priority 6 — Fixes and compatibility
+
+- [ ] Omit ineffective KHR_materials_emissive_strength settings when emission is zero.
+- [ ] Regression-test source animation timing across frame rates alongside Priority 4.
+- [ ] Preserve multiple materials on an imported mesh.
+- [ ] Preserve multiple UV channels.
+- [ ] Improve FBX skeletal import and identify unsupported data.
+- [ ] Avoid unnecessary vertex duplication while retaining UV seams and hard edges.
+- [ ] Preserve custom normals.
+- [ ] Expand pre-export validation with actionable data-loss warnings.
+- [ ] Detect intersecting geometry in Inspector.
+- [ ] Flag overlapping surfaces and likely Z-fighting.
+- [ ] Show estimated export vertex counts beside base counts and explain differences.
+
+**First test** — Export a non-emissive model and a genuinely emissive control. Validate both. Confirm the warning disappears without changing the control’s appearance. Test a second mesh with multiple materials, UV sets and split normals.
+
+## Priority 7 — Interface
+
+- [ ] Resize and detach panels.
+- [ ] Save and restore custom workspace layouts.
+- [ ] Display multiple synchronized viewports.
+- [ ] Add a fullscreen viewport shortcut.
+- [ ] Search and preview materials in a library.
+- [ ] Preview modifier effects before committing edits.
+- [ ] Customize shortcuts and detect conflicts.
+- [ ] Improve object organization, filtering and bulk actions.
+- [ ] Show project thumbnails.
+- [ ] Demonstrate tools interactively.
+- [ ] Adjust interface scaling independently of the viewport.
+
+**First test** — Save a two-view layout, reopen it on a smaller display and confirm every panel remains reachable. Provide a simple way to reset the layout.
+
+## Priority 8 — Longer-term product ideas
+
+Build on existing tools where they already cover part of an idea.
+
+- [ ] **Automate Pro** — Add debugging, reusable functions, inline documentation, autocomplete and live geometry previews to Automate.
+- [ ] **Studio** — Combine lighting rigs, seamless backdrops, camera presets and final renders in a presentation workspace.
+- [ ] **Geometry** — Provide visual nodes for procedural and parametric modeling.
+- [ ] **Inspector Pro** — Explain findings, highlight affected geometry and preview repairs before applying them.
+- [ ] **Assembly** — Connect objects using attachment points, hinges, constraints and adjustable component relationships.
+- [ ] **Extensions** — Define a versioned plugin interface for tools, generators, modifiers and file formats with explicit permissions.
+
+## Suggested first development pass
+
+Start with the export warning fix, scriptable material settings and one end-to-end selected-edge bevel workflow. These give a small, testable release that touches automation, modeling and compatibility. Document the API with runnable examples. Report which items were already supported, which changed, which tests passed and what remains open. Keep the rest of this list for subsequent releases.
