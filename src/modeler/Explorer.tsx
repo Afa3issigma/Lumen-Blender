@@ -60,6 +60,11 @@ export const Explorer = memo(function Explorer() {
       return n;
     });
   }
+  const selectedFolders = new Set(s.selectedIds.map((id) => tree.objects.get(id)?.folderId));
+  function moveSelection(folderId: string | null) {
+    s.editTree((d) => moveObjects(d, s.selectedIds, folderId), "Moved selection.");
+    if (folderId) expand(folderId);
+  }
   function add(parentId: string | null) {
     const id = uid("folder");
     const names = new Set(s.doc.folders?.map((f) => f.name));
@@ -210,6 +215,16 @@ export const Explorer = memo(function Explorer() {
               </button>
             )}
             {folder && <small>{rows.length}</small>}
+            {folder && selected.size > 0 && editing !== id && (
+              <button
+                className="ex-move"
+                aria-label={`Move here — ${name}`}
+                disabled={selectedFolders.size === 1 && selectedFolders.has(id)}
+                onClick={() => moveSelection(id)}
+              >
+                Move here
+              </button>
+            )}
             <button className="ex-action" title="Rename" onClick={() => edit(id)}>
               <Pencil />
             </button>
@@ -296,7 +311,7 @@ export const Explorer = memo(function Explorer() {
       <details>
         <summary>Organize objects</summary>
         <p>
-          Shift-click to select several. Drag to a folder or Scene to organize. Drop onto an object to parent.
+          Select an object, then tap Move here beside a folder. Shift-click to select several. Drag to Scene to move out. Drop onto an object to parent.
           Double-click to rename. Folder controls change all contents.
         </p>
         <select
@@ -306,7 +321,7 @@ export const Explorer = memo(function Explorer() {
           value=""
           onChange={(e) => {
             const dest = e.target.value;
-            s.editTree((d) => moveObjects(d, s.selectedIds, dest === "root" ? null : dest), "Moved selection.");
+            moveSelection(dest === "root" ? null : dest);
           }}
         >
           <option value="" disabled>

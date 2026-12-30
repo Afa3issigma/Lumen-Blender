@@ -1,5 +1,9 @@
 # Lumen release history
 
+## 2.4.2 Two-tap folder moves
+
+- ✅ Select an object in Explorer and tap **Move here** beside a folder. The folder opens to show the moved selection.
+
 ## 2.4.1 Automate for Scene Explorer
 
 - ✅ Seven folder commands and `mergeMeshes` are available in Automate and the batch runner. Browse `lumen.folders` and object membership, visibility and lock flags. [See the commands](AUTOMATE.md#scene-explorer-and-mesh-merging-241) or [try the example](examples/folders.js).
