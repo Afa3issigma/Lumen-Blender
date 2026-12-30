@@ -1,3 +1,4 @@
+import { applyPose, importPoses, exportPoses } from "./poses";
 import { fur, generated } from "./effects";
 import { objectMatrixElements } from "./evaluate";
 import { useState, useEffect, useRef } from "react";
@@ -181,6 +182,7 @@ function Rig({ o, edit }: Props) {
     [usePole, enablePole] = useState(false),
     [pole, setPole] = useState<Vec3>([0, 0, 1]),
     [name, rename] = useState("Pose 1"),
+    [strength, blend] = useState(100),
     [tail, point] = useState<Vec3>([1, 0, 0]);
   const [library, load] = useState<{ name: string; bones: Bone[] }[]>([]);
   useEffect(() => {
@@ -279,14 +281,40 @@ function Rig({ o, edit }: Props) {
       >
         Save pose
       </button>
+      <div>
+        <label className="lm-chip">Import poses
+          <input hidden type="file" accept=".json" onChange={async e=>{
+            const file=e.target.files?.[0];
+            e.target.value="";
+            if(!file) return;
+            try {
+              if(file.size>4000000) throw Error("Choose a library under 4 MB.");
+              const text=await file.text();
+              if(useLumen.getState().doc!==s.doc) throw Error("Scene changed. Import again.");
+              edit(m=>importPoses(m,text),"Imported pose library.");
+            } catch(err) { s.setError(String(err)); }
+          }}/>
+        </label>
+        <button className="lm-chip" disabled={!o.poses?.length} onClick={()=>{
+          try {
+            const a=document.createElement("a");
+            a.href=URL.createObjectURL(new Blob([exportPoses(o)],{type:"application/json"}));
+            a.download="lumen-poses.json";
+            a.click();
+            setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+          } catch(err) { s.setError(String(err)); }
+        }}>Export poses</button>
+      </div>
+      {!!o.poses?.length && <label className="lm-row">Blend {strength}%
+        <input type="range" min="1" max="100" value={strength} onChange={e=>blend(+e.target.value)}/>
+      </label>}
       {o.poses?.map((p, i) => (
         <div key={p.name}>
           <button
             className="lm-chip"
             onClick={() =>
               edit((m) => {
-                for (const x of m.bones!)
-                  if (p.rotations[x.id]) x.rotation = limitRotation(p.rotations[x.id], x.limits);
+                applyPose(m,p,strength/100);
               })
             }
           >

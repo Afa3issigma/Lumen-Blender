@@ -254,6 +254,11 @@ export const Explorer = memo(function Explorer() {
       <div className={"ex-row ex-root " + (over === "root" ? "target" : "")} {...drop("", true)}>
         <strong>Scene</strong>
         <small>{s.doc.objects.length} objects</small>
+        {Array.from(selectedFolders).some(Boolean) && (
+          <button className="ex-move" aria-label="Move here — Scene" onClick={() => moveSelection(null)}>
+            Move here
+          </button>
+        )}
         <button
           title="Collapse or expand all"
           onClick={() => fold(closed.size ? new Set() : new Set([...tree.children.keys()].filter(Boolean)))}

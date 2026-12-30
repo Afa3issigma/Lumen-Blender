@@ -81,12 +81,19 @@ export default function Automate({ close }: { close: () => void }) {
         const now = useLumen.getState();
         if (now.revision !== before.revision || now.doc !== before.doc) throw Error("Scene changed. Run again.");
         const { doc, log, edited, selection, download, pivot, mergedId } = data as ReturnType<typeof applyCommands>;
+        const remaining = new Set(doc.objects.map(o=>o.id));
+        const kept = now.selectedIds.filter(id=>remaining.has(id));
         if (edited) now.beginChange();
         if (edited || selection)
           useLumen.setState({
             ...(edited
               ? { doc, revision: now.revision + 1, status: "Script applied.", playing: false, preview: false }
               : {}),
+            ...(kept.length !== now.selectedIds.length || (now.activeId && !remaining.has(now.activeId))
+              ? {selectedIds:kept, activeId:kept[0] ?? null, mode:"object" as const, tool:"select" as const} : {}),
+            ...(now.isolated ? {isolated:now.isolated.some(id=>remaining.has(id)) ? now.isolated.filter(id=>remaining.has(id)) : null} : {}),
+            ...(now.shot && !remaining.has(now.shot) ? {shot:undefined} : {}),
+            ...(now.inset && !remaining.has(now.inset) ? {inset:undefined} : {}),
             ...(pivot?{pivot:"cursor" as const}:{}),
             selVerts: selection?.selVerts ?? [],
             selEdges: selection?.selEdges ?? [],

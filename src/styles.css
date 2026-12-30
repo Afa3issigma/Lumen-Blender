@@ -477,10 +477,10 @@
 .explorer p{margin:5px 0;line-height:1.5}
 @media(hover:hover){.ex-row:not(:hover):not(:focus-within) .ex-action{display:none}}
 
-.ex-folder:has(.ex-move){height:auto;min-height:30px;flex-wrap:wrap}
-.ex-folder>.ex-move{width:auto;padding:0 7px;border-radius:4px;background:#543a20;color:#ffca85;font-size:12px;white-space:nowrap}
-.ex-folder>.ex-move:disabled{opacity:.45}
+.ex-row:has(.ex-move){height:auto;min-height:30px;flex-wrap:wrap}
+.ex-row>.ex-move{width:auto;padding:0 7px;border-radius:4px;background:#543a20;color:#ffca85;font-size:12px;white-space:nowrap}
+.ex-row>.ex-move:disabled{opacity:.45}
 @media(any-pointer:coarse){
-  .ex-folder>.ex-move{height:40px;margin:2px 4px}
+  .ex-row>.ex-move{height:40px;margin:2px 4px}
   .ex-row,.ex-row>.ex-label{min-height:36px}
 }

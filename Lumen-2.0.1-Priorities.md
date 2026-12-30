@@ -35,16 +35,16 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 - [x] Add, configure, reorder, disable and apply modifiers.
 - [x] Script bevels, extrusions and subdivisions.
 - [x] Script Boolean operations with useful error messages.
-- [ ] Duplicate and delete objects.
+- [x] Duplicate and delete objects.
 - [x] Parent and group objects with a choice to preserve world transforms.
 - [x] Set origins and custom pivots.
 - [x] Position cameras and configure lights.
-- [ ] Assign UV coordinates and textures.
+- [x] Assign UV coordinates and textures.
 - [x] Create and name animation clips from scripts.
 - [ ] Support programmatic import and export with explicit file access.
 - [x] Make execution limits configurable within safe bounds and allow cancellation.
 - [x] Provide a persistent, searchable script library.
-- [ ] Report errors with line numbers, failing commands and affected objects.
+- [x] Report errors with line numbers, failing commands and affected objects.
 - [x] Support headless modeling and batch export.
 
 **First test** — Run a script that creates a mesh, bevels selected edges, assigns two finishes, duplicates the mesh and exports the result. Verify one Undo removes the successful run. A failed or cancelled run should leave the previous scene intact. Keep existing scripts using $last, lumen.mesh and lumen.color working.
@@ -98,7 +98,7 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 - [ ] Mirror rigs and weights.
 - [x] Add a graph editor with editable interpolation curves.
 - [x] Blend animations with adjustable transitions.
-- [ ] Create reusable pose libraries.
+- [x] Create reusable pose libraries.
 - [x] Retarget animations between compatible rigs.
 - [x] Expand shape keys and animated shape weights.
 
@@ -129,8 +129,8 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 - [x] Avoid unnecessary vertex duplication while retaining UV seams and hard edges.
 - [ ] Preserve custom normals.
 - [x] Expand pre-export validation with actionable data-loss warnings.
-- [ ] Detect intersecting geometry in Inspector.
-- [ ] Flag overlapping surfaces and likely Z-fighting.
+- [x] Detect intersecting geometry in Inspector.
+- [x] Flag overlapping surfaces and likely Z-fighting.
 - [x] Show estimated export vertex counts beside base counts and explain differences.
 
 **First test** — Export a non-emissive model and a genuinely emissive control. Validate both. Confirm the warning disappears without changing the control’s appearance. Test a second mesh with multiple materials, UV sets and split normals.
@@ -156,7 +156,7 @@ The car is a test case. Keep all tools usable with arbitrary scenes. If the earl
 Build on existing tools where they already cover part of an idea.
 
 - [ ] **Automate Pro** — Add debugging, reusable functions, inline documentation, autocomplete and live geometry previews to Automate.
-- [ ] **Studio** — Combine lighting rigs, seamless backdrops, camera presets and final renders in a presentation workspace.
+- [x] **Studio** — Combine lighting rigs, seamless backdrops, camera presets and final renders in a presentation workspace.
 - [ ] **Geometry** — Provide visual nodes for procedural and parametric modeling.
 - [ ] **Inspector Pro** — Explain findings, highlight affected geometry and preview repairs before applying them.
 - [ ] **Assembly** — Connect objects using attachment points, hinges, constraints and adjustable component relationships.
@@ -205,3 +205,11 @@ Local Node store benchmark on the same machine, four visibility edits and four u
 | 61,440 quads in one mesh | 2.4.0 | 4.25 ms | 0.12 ms | 184 MiB |
 | Cube and 1,500 linked copies | 2.3.3 | 21.85 ms | 12.63 ms | 180 MiB |
 | Cube and 1,500 linked copies | 2.4.0 | 19.12 ms | 0.28 ms | 179 MiB |
+
+## 3.0.0 Creative Suite verification
+
+- [Suite tests](tests/suite3.test.ts) cover landscape and portrait framing, render-only sweep geometry, camera reuse and protection, project reload, intersections and coplanar overlaps, UVs on linked copies, embedded images, command diagnostics, deletion safeguards, and pose library remapping and blending.
+- Chromium ran an Automate script that duplicated and unwrapped the default cube. Inspector marked six overlapping faces on each cube. After undo, Studio exported a 640 × 360 PNG with three-quarter framing, Softbox lights and a seamless backdrop. At 390 px wide, touch controls set front framing and enabled the backdrop without horizontal overflow in Studio.
+- Inspector scans visible base geometry in world space using fan triangulation, capped at 100,000 triangles and 12 million candidate comparisons. Coplanar overlap is a warning for possible Z-fighting. Near-parallel separated surfaces, modifier results and animation playback require separate review.
+- Duplicate supports meshes. Delete protects locked objects, dependencies and the chosen Studio camera. Command errors include the JavaScript call line where available. Embedded images must be supplied by the script author. Arbitrary filesystem access remains unavailable.
+- Pose libraries transfer local rotations by bone name. Use compatible joint axes. The Studio sweep stays fixed during a sequence and cannot be used for an orbit. See [release notes](CHANGELOG.md) for controls. Unchecked wishlist entries remain open.

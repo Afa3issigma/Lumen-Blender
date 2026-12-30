@@ -1,6 +1,6 @@
 import { auditSurface } from "./audit";
 import { flipFaces } from "./mesh";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { embeddedImage, textureFields, idbGet, idbSet, parseProject, serializeDoc } from "./io";
 import { useLumen } from "./store";
 import { validateMesh } from "./mesh";
@@ -166,6 +166,37 @@ export function inspect(doc: Doc) {
 export function Inspector({ close }: { close: () => void }) {
   const [report, refresh] = useState(() => inspect(useLumen.getState().doc));
   const [missing, setMissing] = useState<{ id: string; name: string; field: (typeof textureFields)[number] }[]>([]);
+  const worker = useRef<Worker | null>(null);
+  const [scanning, busy] = useState(false);
+  const [scan, show] = useState("");
+  const [hits, mark] = useState<typeof report.findings>([]);
+  useEffect(()=>()=>worker.current?.terminate(),[]);
+  function stop(message:string) {
+    worker.current?.terminate();
+    worker.current=null;
+    busy(false);
+    show(message);
+  }
+  function scanScene() {
+    if (worker.current) return stop("Scan cancelled.");
+    const doc=useLumen.getState().doc;
+    busy(true);
+    mark([]);
+    show("Checking visible base meshes…");
+    try {
+      const w=new Worker(new URL("./intersections.worker.ts",import.meta.url),{type:"module"});
+      worker.current=w;
+      w.onerror=()=>stop("Could not run the surface check.");
+      w.onmessage=({data})=>{
+        if (worker.current!==w) return;
+        if (doc!==useLumen.getState().doc) return stop("Scene changed. Scan again.");
+        if (data.error) return stop(data.error);
+        mark(data.findings);
+        stop(data.findings.length ? "Select faces to inspect each result." : "No crossings or coplanar overlaps found.");
+      };
+      w.postMessage(doc);
+    } catch(e) { stop((e as Error).message); }
+  }
   const [error, failRead] = useState("");
   useEffect(() => {
     const images: HTMLImageElement[] = [];
@@ -191,14 +222,17 @@ export function Inspector({ close }: { close: () => void }) {
   }, []);
   return (
     <section className="lm-dialog">
-      <h2>Lumen Inspector</h2>
+      <h2>Creative Suite · Inspector</h2>
       <p>
         Base meshes · {report.vertices.toLocaleString()} vertices · {report.triangles.toLocaleString()} triangles
       </p>
       <p className="lm-muted">
         Checks connectivity, winding, duplicate faces, material references and local image availability.
       </p>
-      {report.findings.map((row) => (
+      <button className="lm-chip on" onClick={scanScene}>{scanning?"Cancel scan":"Scan intersections"}</button>
+      <p className="lm-muted">Visible base meshes only. Crossings may be intentional. Coplanar overlaps can flicker. Shared edges are ignored.</p>
+      <p role="status">{scan}</p>
+      {[...hits,...report.findings].map((row) => (
         <div className="lm-row" key={row.id + row.kind}>
           <span>
             {row.name} · {row.faces.length} {row.kind} faces
@@ -229,6 +263,7 @@ export function Inspector({ close }: { close: () => void }) {
                 const s = useLumen.getState();
                 s.selectOnly(row.id);
                 s.editMesh((m) => flipFaces(m, row.faces), "Corrected winding on closed shells.");
+                mark([]); stop("");
                 refresh(inspect(useLumen.getState().doc));
               }}
             >
@@ -263,7 +298,7 @@ export function Inspector({ close }: { close: () => void }) {
         </label>
       ))}
       {error && <p role="alert">{error}</p>}
-      {!report.issues.length && !report.findings.length && !missing.length && (
+      {!scan && !report.issues.length && !report.findings.length && !missing.length && (
         <p>No issues detected by these checks.</p>
       )}
       <button className="lm-chip" onClick={close}>

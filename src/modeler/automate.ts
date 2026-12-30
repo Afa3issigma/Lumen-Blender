@@ -1,3 +1,4 @@
+import { removeObject, assignUV, assignTexture } from "./scriptAssets";
 import {folderMethods, folderCommands} from "./scriptFolders";
 import {mergeMeshes} from "./merge";
 import {newClip} from "./motion";
@@ -34,6 +35,9 @@ export const methods = [
   ["bevel", "bevel(id, edges, {width, segments, profile}) — null uses selected edges"],
   ["extrude", "extrude(id, faces, distance) — null uses selected faces"],
   ["subdivide", "subdivide(id) — one Catmull-Clark pass"],
+  ["delete","delete(id) — remove an unlocked object with no dependents"],
+  ["uv","uv(id, 'box' or faceLoops) — [u,v] per face corner"],
+  ["texture","texture(id, imageDataURL or null, channel = 'color') — embedded PNG, JPEG or WebP"],
   ["duplicate", "duplicate(id, name, position) — independent mesh becomes $last"],
   ["exportGLB", "exportGLB() — offer a scene download after a successful run"],
   ["generate", "generate(kind, name, parameters, position) — terrain, skyline, spiral, vessel"],
@@ -293,6 +297,18 @@ export function applyCommands(source: Doc, commands: unknown) {
           if (b === "apply" && selection?.id === obj.id) selection = undefined;
           break;
         }
+        case "delete":
+          removeObject(doc, obj);
+          if (selection?.id === obj.id) selection = undefined;
+          if (mergedId === obj.id) mergedId = undefined;
+          if (lastId === obj.id) lastId = undefined;
+          break;
+        case "uv":
+          assignUV(doc, obj, b);
+          break;
+        case "texture":
+          assignTexture(doc, obj, b, c);
+          break;
         case "duplicate": {
           const geo = obj.geometryId && doc.geometries[obj.geometryId];
           if (!geo) throw Error("Choose a mesh to duplicate.");
@@ -441,6 +457,7 @@ export function applyCommands(source: Doc, commands: unknown) {
         doc.objects.find((o) => o.id === a)?.name ??
         (a === "$last" ? resolve("$last")?.name : typeof a === "string" ? a : "");
       throw Error(
+        ("sourceLine" in command ? "Line " + command.sourceLine + " · " : "") +
         "Command " + (index + 1) + " · " + op + (target ? " · " + target : "") + " — " + (e as Error).message,
       );
     }

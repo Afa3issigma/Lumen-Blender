@@ -1,5 +1,13 @@
 # Lumen release history
 
+## 3.0.0 Creative Suite
+
+- ✅ **Rendering → Studio** frames all visible meshes or the selection from four angles. Choose the output dimensions first. Each angle reuses the dedicated perspective camera and updates the cursor for lighting. Existing user cameras stay intact. Switch on **Seamless backdrop** to add a curved, colorable floor and wall to the render only. The floor fits all visible meshes at the first frame. Turntables require the backdrop off.
+- ✅ **Inspector → Scan intersections** runs a cancellable scan of visible base meshes. Select the reported faces to examine crossings or coplanar overlaps that could flicker. Shared borders are ignored. The scan does not apply modifiers, test solid containment or predict every depth-buffer artifact.
+- ✅ **Rig & poses** exports and imports named pose libraries across projects. Use matching unique bone names and compatible local axes. Choose a blend percentage before tapping a pose. Import keeps existing poses and numbers duplicate names.
+- ✅ **Automate** adds object deletion, UV assignment, embedded texture maps and source lines for failed commands. See [the scripting guide](AUTOMATE.md#creative-suite-300).
+- ✅ **Explorer** shows **Move here** beside **Scene** when the selection includes objects in a folder. Tap to move them back to the root while preserving transform parenting.
+
 ## 2.4.2 Two-tap folder moves
 
 - ✅ Select an object in Explorer and tap **Move here** beside a folder. The folder opens to show the moved selection.

@@ -163,3 +163,18 @@ Use a folder ID, a unique `"@name"`, or `"$lastFolder"` for the most recently cr
 The merge follows Ctrl+J rules. It retains the active object's name, transform, folder and smoothing settings. Materials, face assignments, UVs, masks and seams are preserved. It does not weld vertices. Show and unlock the meshes and resolve modifiers, rigging, animation or dependent objects first.
 
 `lumen.folders` lists starting folder records with `id`, `name` and `parentId`. Each entry in `lumen.objects` also exposes `folderId` (null at the root), `visible` and `locked`. These snapshots reflect the start of the run. Use command references for objects and folders created during the script.
+
+## Creative Suite 3.0.0
+
+```js
+lumen.primitive("cube", "Source block", [3, 0, 0]);
+lumen.duplicate("$last", "Mapped block", [3, 1, 0]);
+lumen.uv("$last", "box");
+lumen.delete("@Source block");
+lumen.exportGLB();
+```
+
+- `lumen.uv(id, "box")` projects box UVs. For explicit mapping, pass one loop per base face, with a pair per corner in face order. A single triangle takes `[[[0,0],[1,0],[0,1]]]`. Linked copies retain their original UVs. Clear simulation caches and commit multiresolution detail first.
+- `lumen.texture(id, imageDataURL, channel)` assigns an embedded base64 PNG, JPEG or WebP to an independent base material. Use `color` (default), `normal`, `roughness`, `metalness` or `emission`. Pass null to clear a map. A color image switches off nodes on the new material and sets the tint to white. Face overrides remain independent. Use valid local image data within the script result size limit. Remote URLs are rejected.
+- `lumen.delete(id)` removes an unlocked object. Detach children, modifier targets and rig dependencies first. Select another Studio camera before removing the active one. Removing the last mesh user frees its geometry. Materials stay in the project.
+- When a queued command fails, the diagnostic identifies the script call line, command number, operation and target where available. The previous document stays intact. Syntax errors and timeouts may occur before any command runs.

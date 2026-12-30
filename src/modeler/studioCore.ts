@@ -8,6 +8,8 @@ export const defaults = {
   height: 720,
   camera: "",
   turntable: false,
+  sweep: false,
+  sweepColor: "#b0b5bf",
   orthographic: false,
   span: 6,
   transparent: false,

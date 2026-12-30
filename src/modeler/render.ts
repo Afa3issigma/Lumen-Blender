@@ -1,3 +1,4 @@
+import { withSweep } from "./presentation";
 import { orbitShot } from "./precision";
 import * as T from "three";
 import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
@@ -96,6 +97,10 @@ export async function renderJob(
           : T.LinearToneMapping;
   const cameraObj = doc.objects.find((o) => o.kind === "camera" && (!c.camera || o.id === c.camera));
   if (!cameraObj) throw Error("Choose an existing scene camera.");
+  if (c.sweep) {
+    if (c.turntable) throw Error("Disable the fixed Studio sweep for a turntable.");
+    doc = withSweep(doc, c, cameraObj, start);
+  }
   const files: Record<string, Uint8Array> = {};
   let total = 0,
     warning = "";

@@ -1,3 +1,4 @@
+import { angles, frameShot } from "./presentation";
 import { rigs, studioRig } from "./lighting";
 import { useState, useRef, useEffect } from "react";
 import { useLumen } from "./store";
@@ -13,6 +14,7 @@ function fileURL(f: File) {
 }
 export function Studio() {
   const s = useLumen();
+  const [onlySelected, scope] = useState(false);
   const config = { ...defaults, ...s.doc.settings.studio };
   const { frameStart, frameEnd, fps } = s.doc.settings;
   const [start, first] = useState(frameStart),
@@ -111,6 +113,30 @@ export function Studio() {
   );
   return (
     <div className="studio">
+      <fieldset disabled={busy} className="lm-block">
+        <b>Creative Suite · Studio</b>
+        <label className="lm-row">Frame
+          <select aria-label="Framing subject" className="lm-field" value={onlySelected?"selected":"all"} onChange={e=>scope(e.target.value==="selected")}>
+            <option value="all">All visible</option>
+            <option value="selected">Selection</option>
+          </select>
+        </label>
+        <div style={{display:"flex", flexWrap:"wrap",gap:4}}>
+          {Object.keys(angles).map(angle=><button key={angle} className="lm-chip" onClick={()=>{
+            let id="";
+            s.editDoc(d=>{ id=frameShot(d,s.frame,angle,onlySelected?s.selectedIds:undefined); },"Framed Studio camera.");
+            if (id) s.patchUi({inset:id, playing:false});
+          }}>{angle}</button>)}
+        </div>
+        <p>Angles update the Studio camera and center the cursor. Reframe after changing aspect ratio.</p>
+        {toggle("sweep","Seamless backdrop")}
+        {config.sweep && <>
+          <label className="lm-row">Backdrop color
+            <input type="color" value={config.sweepColor} onChange={e=>set({sweepColor:e.target.value})}/>
+          </label>
+          <p>Render only · floor fits all visible meshes at the first frame. Disable for turntables.</p>
+        </>}
+      </fieldset>
       <div className="lm-block">
         <b>
           Camera render · {config.width} × {config.height}
