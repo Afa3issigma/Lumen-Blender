@@ -47,7 +47,7 @@ export function frameDoc(doc: Doc, frame: number): Doc {
         position: pose.position ?? o.position,
         rotation: pose.rotation ?? o.rotation,
         scale: pose.scale ?? o.scale,
-        bones: o.bones?.map((b) => ({ ...b, rotation: pose.boneRot[b.id] ?? b.rotation })),
+        bones: o.bones?.map((b) => ({ ...b, offset:pose.boneOffset?.[b.id]??b.offset, rotation: pose.boneRot[b.id] ?? b.rotation })),
       };
     }),
   };

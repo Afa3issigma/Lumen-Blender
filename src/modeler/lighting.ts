@@ -74,7 +74,8 @@ export function configureShot(o: SceneObject, kind: "camera" | "light", settings
     !Object.keys(settings).length
   )
     throw Error("Select a " + kind + " and provide settings.");
-  for (const [field, value] of Object.entries(settings)) {
+  const {target,...rest}=settings as Record<string,unknown>
+  for (const [field, value] of Object.entries(rest)) {
     if (field === "position" || field === "rotation") {
       if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite))
         throw Error("Use three finite values.");
@@ -96,5 +97,10 @@ export function configureShot(o: SceneObject, kind: "camera" | "light", settings
         throw Error(field + " must be within " + lo + "–" + hi);
       Object.assign(o, { [field]: value });
     }
+  }
+  if(target!==undefined){
+    if(kind!=="camera"||!Array.isArray(target)||target.length!==3||!target.every(Number.isFinite))throw Error("Use a camera target in parent coordinates.")
+    const rot=new Euler().setFromRotationMatrix(new Matrix4().lookAt(new Vector3(...o.position),new Vector3(...target),new Vector3(0,1,0)))
+    o.rotation=[rot.x,rot.y,rot.z]
   }
 }

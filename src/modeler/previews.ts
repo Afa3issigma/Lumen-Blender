@@ -1,3 +1,4 @@
+import {webm} from "./turntable"
 import { Matrix4, PerspectiveCamera, OrthographicCamera, Vector3 } from "three";
 import { zipSync } from "fflate";
 import { objectMatrixElements } from "./evaluate";
@@ -17,6 +18,8 @@ export type Views = {
   turntable?: number;
   frame?: number;
   selection?: string[];
+  sequence?: [number,number];
+  video?: boolean;
   compareLOD?: string;
 };
 const axes: Record<string, Vec3> = {
@@ -192,11 +195,21 @@ export async function compareLevels(doc: Doc, id: string, signal: AbortSignal, r
 }
 
 export async function renderViews(doc: Doc, opts: Views, signal: AbortSignal, report: (s: string) => void) {
+  if(opts.sequence){
+    const [start,end]=opts.sequence
+    if(end<=start||opts.video)throw Error("Use an increasing frame range for PNG sequences. Use turntable for video.")
+    const {config}=planViews(doc,{...opts,frame:start,views:["front"],antialias:false})
+    const {blob,warning}=await renderJob(doc,config,start,end,signal,report)
+    if(warning)report(warning)
+    return new Uint8Array(await blob.arrayBuffer())
+  }
   if (opts.compareLOD) {
     const image = await compareLevels(doc, opts.compareLOD, signal, report);
     return zipSync({ "comparison.png": new Uint8Array(await image.arrayBuffer()) }, { level: 0 });
   }
   const { views, cameras, width, height, format, contactSheet, config, frame } = planViews(doc, opts);
+  if(opts.video&&(!opts.turntable||opts.turntable<2||format!=="webp"||config.transparent))
+    throw Error("Video requires format webp, opaque background and 2–120 turntable frames.")
   const files: Record<string, Uint8Array> = {};
   const canvas = (w: number, h: number) => {
     const el = document.createElement("canvas");
@@ -239,5 +252,9 @@ export async function renderViews(doc: Doc, opts: Views, signal: AbortSignal, re
   });
   if (sheet) await save("contact-sheet", sheet.canvas);
   signal.throwIfAborted();
+  if(opts.video){
+    if(bytes>48*1024*1024)throw Error("Reduce turntable frames or size for WebM.")
+    files["turntable.webm"]=webm(Object.keys(files).filter(k=>k.startsWith("orbit-")).map(k=>files[k]),width,height,doc.settings.fps)
+  }
   return zipSync(files, { level: 0 });
 }

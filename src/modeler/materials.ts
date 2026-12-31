@@ -80,6 +80,12 @@ function paintPattern(node: MaterialNode): HTMLCanvasElement | null {
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
   const img = ctx.createImageData(128, 128);
+  img.data.set(patternPixels(node))
+  ctx.putImageData(img,0,0)
+  return canvas
+}
+export function patternPixels(node:MaterialNode){
+  const img={data:new Uint8ClampedArray(128*128*4)}
   const scale = Math.max(1, node.scale ?? 6);
   const A = hexToRgb(node.colorA || "#111111");
   const B = hexToRgb(node.colorB || "#eeeeee");
@@ -105,8 +111,7 @@ function paintPattern(node: MaterialNode): HTMLCanvasElement | null {
       img.data[i + 3] = 255;
     }
   }
-  ctx.putImageData(img, 0, 0);
-  return canvas;
+  return img.data;
 }
 
 export function bakeMaterial(mat: MaterialAsset): BakedMaterial {

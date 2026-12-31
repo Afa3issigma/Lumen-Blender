@@ -1,5 +1,12 @@
 # Lumen release history
 
+## 4.1.0 Automation and rigging
+
+- ✅ Bind separate parts to a shared skeleton, edit weights and bone poses, convert object motion, bake IK and recover source tracks on detach. [Read the guide](AUTOMATE.md#410-automation-and-rigging).
+- ✅ Select clips in Animation without selecting an object. Try the two built-in examples in Automate. Switch between clips, scrub, loop and preview.
+- ✅ Script transform baking, origin changes, static or rigged merge copies, mesh tools, project materials, camera framing, diagnostics and preview output. The worker reports progress and supports time limits up to 30 seconds.
+- ✅ Passed 102 tests, type checking and the production build. See [verification and scope](VERIFICATION-4.1.md) for measured results, supported inputs and outstanding limitations.
+
 ## 4.0.0 Automated previews, mesh optimization and reflections
 
 **Release count** — 3.1.0 used one of the three available interim releases. The other two slots are retired. The 3.x sequence is complete.

@@ -1,4 +1,5 @@
 export type PolyMesh = {
+  creaseAngle?: number;
   pos: number[];
   faces: number[][];
   uvs?: number[][][];
@@ -19,7 +20,7 @@ export function cloneMesh(mesh: PolyMesh): PolyMesh {
   return {
     pos: mesh.pos.slice(),
     faces: mesh.faces.map((f) => f.slice()),
-    normalWeight:mesh.normalWeight,
+    creaseAngle:mesh.creaseAngle,normalWeight:mesh.normalWeight,
     seams:mesh.seams?.slice(),mask:mesh.mask?.slice(),
     uvs: mesh.uvs?.map((f) => f.map((uv) => uv.slice() as [number, number])),
   };
@@ -1105,7 +1106,7 @@ export function flipFaces(mesh: PolyMesh, faceIndices: number[] | null): PolyMes
   return {
     pos: mesh.pos.slice(),
     faces: mesh.faces.map((f, i) => (!set || set.has(i) ? f.slice().reverse() : f.slice())),
-    normalWeight:mesh.normalWeight,
+    creaseAngle:mesh.creaseAngle,normalWeight:mesh.normalWeight,
     seams:mesh.seams?.slice(),mask:mesh.mask?.slice(),
     uvs: mesh.uvs?.map((loop, i) => !set || set.has(i) ? loop.slice().reverse() : loop.slice()),
   };
@@ -1255,6 +1256,9 @@ export type RenderArrays = {
 
 export function buildRenderArrays(mesh: PolyMesh, smooth: boolean, ao: boolean): RenderArrays {
   const vn = smooth ? vertexNormals(mesh) : null;
+  const crease=mesh.creaseAngle
+  const adjacency=vn&&crease!==undefined?Array.from({length:vertCount(mesh)},()=>[] as Vec3[]):null
+  if(adjacency)for(const face of mesh.faces){const n=faceNormal(mesh,face);for(const v of face)adjacency[v].push(n)}
   const aoV = ao ? vertexAO(mesh) : null;
   const positions: number[] = [];
   const normals: number[] = [];
@@ -1270,7 +1274,12 @@ export function buildRenderArrays(mesh: PolyMesh, smooth: boolean, ao: boolean):
       for (const c of corners) {
         const vi = f[c];
         positions.push(mesh.pos[vi * 3], mesh.pos[vi * 3 + 1], mesh.pos[vi * 3 + 2]);
-        if (vn) normals.push(vn[vi * 3], vn[vi * 3 + 1], vn[vi * 3 + 2]);
+        if(adjacency){
+          const sum:Vec3=[0,0,0]
+          for(const n of adjacency[vi])if(dot(n,fn)>=Math.cos(crease!)-1e-8)for(let j=0;j<3;j++)sum[j]+=n[j]
+          normals.push(...norm(sum))
+        }
+        else if (vn) normals.push(vn[vi * 3], vn[vi * 3 + 1], vn[vi * 3 + 2]);
         else normals.push(fn[0], fn[1], fn[2]);
         const uv = mesh.uvs?.[fi]?.[c];
         if (uv) uvs.push(uv[0], uv[1]);

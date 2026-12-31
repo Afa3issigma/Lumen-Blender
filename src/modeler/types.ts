@@ -60,6 +60,7 @@ export type Keyframe = {
   rotation?: Vec3;
   scale?: Vec3;
   boneId?: string;
+  boneOffset?: Vec3;
   boneRotation?: Vec3;
   ease?: Interp | [number, number];
   shapes?: Record<string,number>;
@@ -67,6 +68,7 @@ export type Keyframe = {
 
 export type BodySettings = { type:"box"|"sphere"|"static"|"cloth"|"soft"; mass:number; bounce:number; velocity:Vec3; pins?:number[]; tether?:string };
 export type Bone = {
+  offset?: Vec3;
   limits?: {min: Vec3;max: Vec3};
   id: string;
   name: string;
@@ -154,7 +156,7 @@ export type SceneObject = {
   normalWeight?: number;
   keyframes: Keyframe[];
   body?: BodySettings;
-  poses?: {name:string; rotations:Record<string,Vec3>}[];
+  poses?: {name:string; offsets?:Record<string,Vec3>; rotations:Record<string,Vec3>}[];
   shapes?: {id:string;name:string;weight:number;delta:number[]}[];
   cache?: {start:number; frames:number[][]; rev:number; clip:string};
   clipName?: string;
@@ -170,6 +172,10 @@ export type SceneObject = {
   aperture?: number;
   bones?: Bone[];
   jointBinding?: JointBinding;
+  vertexGroups?: Record<string,number[]>;
+  bindMatrix?: number[];
+  lockedWeights?: string[];
+  motionBackup?: {clipName?:string; keyframes:Keyframe[]; otherClips?:SceneObject["otherClips"]; position:Vec3; rotation:Vec3; scale:Vec3};
   armatureId?: string | null;
   skin?: { boneId: string; weight: number }[][] | null;
 };

@@ -5,7 +5,8 @@ import {ancestors} from "./hierarchy";
 import { create } from "zustand";
 import * as THREE from "three";
 import { limitRotation, upsertKey } from "./anim";
-import { evaluateMesh, nearestBoneWeights } from "./evaluate";
+import {rigCommands} from "./rigCommands";
+import { evaluateMesh } from "./evaluate";
 import {
   edgeList,
   bevelAll,
@@ -594,6 +595,7 @@ export const useLumen = create<LumenState>((set, get) => {
     detachSkin: id=>commit(doc=>{
       const obj=doc.objects.find(o=>o.id===id);
       if(!obj)return;
+      if(obj.skin)rigCommands(doc,ref=>doc.objects.find(x=>x.id===ref),[]).run("detach",id,null)
       delete obj.jointBinding;
       obj.skin=null;
       obj.armatureId=null;
@@ -603,9 +605,7 @@ export const useLumen = create<LumenState>((set, get) => {
         const meshObj = doc.objects.find((o) => o.id === get().activeId && o.kind === "mesh");
         const armature = doc.objects.find(o=>o.id===armatureId && o.kind==="armature");
         if (!meshObj?.geometryId || !armature?.bones) throw new Error("Select a mesh, and have an armature in the scene, then press Bind.");
-        const asset = doc.geometries[meshObj.geometryId];
-        meshObj.armatureId = armature.id;
-        meshObj.skin = nearestBoneWeights(asset.mesh, armature.bones);
+        rigCommands(doc,ref=>doc.objects.find(x=>x.id===ref),[]).run("bind",armature.id,[[meshObj.id,"automatic"]],{rebind:true})
 
       }, "Bound mesh using nearest bone weights.");
     },
@@ -959,7 +959,7 @@ export const useLumen = create<LumenState>((set, get) => {
       const key: Keyframe = { frame, position: [...obj.position], rotation: [...obj.rotation], scale: [...obj.scale] };
       if(obj.shapes?.length) key.shapes=Object.fromEntries(obj.shapes.map(x=>[x.id,x.weight]));
       obj.keyframes = upsertKey(obj.keyframes, key);
-      for(const bone of obj.bones ?? []) obj.keyframes=upsertKey(obj.keyframes,{frame,boneId:bone.id,boneRotation:[...bone.rotation]});
+      for(const bone of obj.bones ?? []) obj.keyframes=upsertKey(obj.keyframes,{frame,boneId:bone.id,boneRotation:[...bone.rotation],boneOffset:bone.offset?.slice() as Vec3|undefined});
     }, "Keyframe added for location, rotation, and scale."),
     deleteKeyframe: (frame, boneId) => commit((doc) => {
       const obj = doc.objects.find((o) => o.id === get().activeId);
@@ -988,8 +988,9 @@ export const useLumen = create<LumenState>((set, get) => {
         clip.name=o.clipName ?? "Timeline";
         o.clipName=name;
         [o.keyframes,clip.keys]=[clip.keys,o.keyframes];
-        for(const k of o.keyframes) doc.settings.frameEnd=Math.max(doc.settings.frameEnd,Math.ceil(k.frame));
       }
+      const end=doc.objects.reduce((v,x)=>x.keyframes.reduce((n,k)=>Math.max(n,Math.ceil(k.frame)),v),doc.settings.frameStart)
+      if(end>doc.settings.frameStart)doc.settings.frameEnd=end
     },"Switched animation clip."),
     setFrame: (frame) => set({ frame, preview:true }),
     loadDoc: (doc, message) => set({

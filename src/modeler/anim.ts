@@ -39,6 +39,7 @@ export type Pose = {
   position?: Vec3;
   rotation?: Vec3;
   scale?: Vec3;
+  boneOffset?: Record<string,Vec3>;
   boneRot: Record<string, Vec3>;
 };
 
@@ -62,6 +63,7 @@ export function sampleObject(obj: SceneObject, frame: number, interp: Interp, tr
     scale = transform("scale");
   const boneRot: Record<string, Vec3> = {};
   if (transformOnly) return { position, rotation, scale, boneRot, shapes: {} };
+  const boneOffset:Record<string,Vec3>={};
   const boneIds = new Set(obj.keyframes.filter((k) => k.boneId && k.boneRotation).map((k) => k.boneId!));
   for (const id of boneIds) {
     const sampled = sampleChannel(
@@ -72,6 +74,8 @@ export function sampleObject(obj: SceneObject, frame: number, interp: Interp, tr
       interp,
       lerp3,
     );
+    const offset=sampleChannel(obj.keyframes.filter(k=>k.boneId===id&&k.boneOffset).map(k=>({frame:k.frame,ease:k.ease,value:k.boneOffset!})),frame,interp,lerp3);
+    if(offset)boneOffset[id]=offset;
     if (sampled) boneRot[id] = sampled;
   }
   const shapes: Record<string, number> = {};
@@ -87,7 +91,7 @@ export function sampleObject(obj: SceneObject, frame: number, interp: Interp, tr
     if (v !== undefined) shapes[shape.id] = v;
   }
   for (const b of obj.bones ?? []) if (boneRot[b.id]) boneRot[b.id] = limitRotation(boneRot[b.id], b.limits);
-  return { position, rotation, scale, boneRot, shapes };
+  return { position, rotation, scale, boneRot, boneOffset, shapes };
 }
 
 export function upsertKey(keys: Keyframe[], next: Keyframe): Keyframe[] {

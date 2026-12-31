@@ -28,12 +28,12 @@ function jobs(args: string[]): Job[] {
   if (
     !Number.isInteger(timeout) ||
     timeout < 100 ||
-    timeout > 5000 ||
+    timeout > 30000 ||
     !Number.isInteger(memory) ||
     memory < 8 ||
     memory > 64
   )
-    throw Error("Use --timeout 100–5000 milliseconds and --memory 8–64 MiB.");
+    throw Error("Use --timeout 100–30000 milliseconds and --memory 8–64 MiB.");
   const limits = { timeout, memory };
   const flag = (key: string) => list.includes(key) && !!list.splice(list.indexOf(key), 1);
   flag("--json");

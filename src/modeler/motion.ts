@@ -88,7 +88,7 @@ export function mirrorRig(bones: Bone[], root: string) {
 export function applyPose(o: SceneObject, frame: number, doc: Doc) {
   const p = sampleObject(o, frame, doc.settings.interp);
   for (const c of ["position", "rotation", "scale"] as const) if (p[c]) o[c] = [...p[c]!];
-  for (const b of o.bones ?? []) if (p.boneRot[b.id]) b.rotation = [...p.boneRot[b.id]];
+  for (const b of o.bones ?? []) if (p.boneRot[b.id]) {b.rotation = [...p.boneRot[b.id]]; b.offset=p.boneOffset?.[b.id]}
   for (const x of o.shapes ?? []) x.weight = p.shapes[x.id] ?? x.weight;
 }
 export type Strip = { clip: string; start: number; length: number; fade: number };

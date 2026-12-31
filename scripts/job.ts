@@ -13,7 +13,8 @@ import type { Job } from "./automate";
 
 const validator = createRequire(import.meta.url)("gltf-validator");
 async function inspectBuffer(bytes: Buffer, ext: string) {
-  const report = await validator.validateBytes(new Uint8Array(bytes), { format: ext.slice(1), maxIssues: 100 });
+  const report = await validator.validateBytes(new Uint8Array(bytes), { format: ext.slice(1), maxIssues: 5000 });
+  if (!report.info && !report.issues.numErrors) throw Error("Validation report incomplete. Reduce primitive count or unused attributes.");
   const messages = report.issues.messages as { severity: number; message: string; pointer: string }[];
   const describe = (m: (typeof messages)[number]) => [m.pointer, m.message].filter(Boolean).join(" ");
   if (report.issues.numErrors)
@@ -50,6 +51,7 @@ async function run(job: Job) {
     const commands = await execute({
       code,
       objects: scriptObjects(doc),
+      materials:doc.materials,
       folders: doc.folders,
       timeout: job.timeout,
       memory: job.memory,

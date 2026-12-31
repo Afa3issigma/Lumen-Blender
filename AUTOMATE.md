@@ -89,7 +89,7 @@ A final selection opens in Edit mode. Geometry commands clear consumed selection
 | `rename(id, name)` | Set a nonempty name of at most 128 characters |
 | `log(value)` | Print a JSON value. Also available as `console.log(value)` |
 
-Use synchronous JavaScript. QuickJS runs with a 32 MiB memory limit, a default 1.5 second execution deadline, and no browser, file, or network API. Commands and log entries must be JSON-compatible. A run may queue 1,000 entries, generate 400,000 vertices and return 4 million characters. Validation errors discard all edits. In the editor, choose a script limit from 0.5 to 5 seconds. **Cancel run** terminates the worker before it commits edits. **Find macros** filters saved names in this browser.
+Use synchronous JavaScript. QuickJS runs with a 32 MiB memory limit, a default 1.5 second execution deadline, and no browser, file, or network API. Commands and log entries must be JSON-compatible. A run may queue 1,000 entries, generate 400,000 vertices and return 4 million characters. Validation errors discard all edits. In the editor, choose a script limit from 0.5 to 30 seconds. **Cancel run** terminates the worker before it commits edits. **Find macros** filters saved names in this browser.
 
 ## Modeling and materials in 2.2
 
@@ -200,7 +200,7 @@ npm run --silent automate -- edit.js out/batch out/Ripple.lumen out/revised.lume
 
 - A fresh run starts from the editor's default scene. The CLI starts with no selection. Use IDs or unique names for portable scripts. Batch mode accepts multiple native inputs and emits one native project per input, or static OBJ files with `--obj`.
 - Standard output contains one JSON record per job. Check `ok`, job index, input, requested output, script, warnings, log and any error. A failed job exits nonzero after remaining batch jobs run. Native counts include hidden objects and evaluated mesh instances. GLB and glTF counts reflect exported nodes and vertices, including splits for UVs and normals. The CLI checks those formats with the Khronos validator before writing. Use self-contained files for inspection.
-- QuickJS receives scene data and queues commands. Scripts cannot choose host paths or fetch URLs. `--timeout 1500` sets JavaScript time in milliseconds (100–5000), and `--memory 32` sets the QuickJS heap limit in MiB (8–64). Preview ZIP jobs have a 300-second deadline. Other jobs have a 60-second deadline and a 768 MiB V8 old-space limit. These limits do not bound total native memory. Ctrl+C cancels the batch. Completed jobs remain. Outputs use a temporary file and an exclusive hard link on the destination filesystem. Existing files are never replaced.
+- QuickJS receives scene data and queues commands. Scripts cannot choose host paths or fetch URLs. `--timeout 1500` sets JavaScript time in milliseconds (100–30000), and `--memory 32` sets the QuickJS heap limit in MiB (8–64). Preview ZIP jobs have a 300-second deadline. Other jobs have a 60-second deadline and a 768 MiB V8 old-space limit. These limits do not bound total native memory. Ctrl+C cancels the batch. Completed jobs remain. Outputs use a temporary file and an exclusive hard link on the destination filesystem. Existing files are never replaced.
 - The terminal uses CPU geometry and a native canvas for packed PNG, JPEG and WebP textures. No browser, display or GPU is needed for export. OBJ omits images, materials and animation. Image previews require WebGL 2 in the editor or headless Chromium. Only the requested output path is written, even when the script requests an editor download.
 
 ## Bézier curves, lofts and sweeps
@@ -281,3 +281,73 @@ lumen.environment({preset:"softbox", intensity:1.2, rotation:45, background:fals
 - Choose `studio`, `softbox` or `sunset`, or load Radiance HDR or EXR in Studio. Specifying a preset replaces the imported map. Omit the preset to keep it. Adjust intensity from 0 to 20 and rotation in degrees. Hiding the sky keeps its lighting and highlights. The Rendered viewport uses these settings. Material mode retains its independent preview lights.
 - Low uses a smaller map and skips the local probe. Balanced and high allow a local cubemap at the 3D cursor in Studio WebGL renders, with 128 or 256 pixels per face. Place the cursor outside geometry. The probe approximates nearby reflections from one point. It adds six scene draws and does not run in the interactive viewport or path tracer. [Compare finishes](examples/reflections.js) with a hidden sky.
 - Native projects retain the map, settings, editable variants and originals. GLB and glTF export visible geometry, supported material properties, textures and animation. They omit Studio lighting, probes and the LOD switching relationship. OBJ contains static geometry, normals and UVs without material images, lighting or animation. Image files bake the visible result.
+
+## 4.1.0 Automation and rigging
+
+Open **Automate → Examples**. Choose **Rig character** on a copy of a matching multipart project or **Drive vehicle** in the starter scene. Choosing an example replaces the editor text. Review it before running. **Animation → Clip** switches matching tracks across the scene even without a selection. Select the rig to edit bone keys. **Exit preview** returns to the edit pose.
+
+[Character script](examples/character.js) maps an existing set of named pieces. Change its names and rest coordinates for other assets. [Vehicle script](examples/vehicle.js) uses an unscaled parent, four rotating wheel assemblies, front steering and a keyed rear spoiler. Both run in the editor and CLI.
+
+### References and tracks
+
+Read the starting snapshot from `lumen.objects` and `lumen.materials`. Objects include local transforms, parentId, geometryId, flat vertices, faces, UV loops, masks, seams, modifiers, materialSlots, faceMaterials, vertexGroups, bones, skin, keyframes, clipName and otherClips when present. Imported skins use jointBinding. Commands are queued. Read the result in a subsequent run. Do not mutate the snapshot to edit the scene.
+
+`lumen.object("Cube")` returns an existing object ID. Duplicate names require the ID. Creation commands return handles valid throughout the current run, including after another creation. Existing IDs, @name, $last and $lastFolder remain available. Bone creation returns its name. For a later rename use the saved bone ID from the snapshot. A clip's unique name on its owner is the lookup key. Use its new name after a rename.
+
+Run this on the default cube. Bone head and tail are rest coordinates in rig space. Bone rotations are parent-local XYZ Euler angles in radians. Offsets are added in the parent's axes before rotation. IK targets and poles use rig space. Binding stores the rest mesh-to-rig matrix. Static parents may have different origins, rotations and nonuniform scales.
+
+~~~js
+const r = lumen.armature("Stand")
+const root = lumen.bone(r,"Base",{head:[0,-1,0],tail:[0,0,0]})
+const tip = lumen.bone(r,"Lid",{head:[0,0,0],tail:[0,1,0],parent:root})
+const box = lumen.object("Cube")
+lumen.bind(r,[[box,"automatic"]])
+lumen.weights(box,[0,1],{set:{Base:.75,Lid:.25},lock:root})
+lumen.weights(box,[0,1],{smooth:true})
+lumen.weights(box,[],{unlock:root})
+lumen.clip(r,"Lean")
+lumen.boneKey(r,tip,1,"smooth")
+lumen.editBone(r,tip,{rotation:[0,0,.5],limits:{min:[-1,-1,-1],max:[1,1,1]}})
+lumen.pose(r,"save","Tilt")
+lumen.boneKey(r,tip,24,[.2,.85])
+lumen.pose(r,"reset")
+lumen.pose(r,"load","Tilt")
+lumen.clips(r,"preview","Lean",{frame:1,play:true,loop:true})
+~~~
+
+- Use `editBone(r,tip,{name:"Top",parent:root})`, `{mirror:true}` for a centerline branch or `{remove:true}` for an unused leaf. Cycles fail. Reparent children, release weights and clear dependent tracks and poses before deletion. A null parent creates a root. Rotation limits can be cleared with null.
+- Replace automatic with a bone name or ID for rigid binding. Pass a third argument `{rebind:true}` to replace weights. Weight edits normalize up to four influences while reserving locked weights. Pass null for all vertices. Unlock before painting in the UI. `lumen.detach(box)` removes native skinning and restores any conversion backup.
+- `lumen.ik(r,tip,{target:[.5,.5,0],pole:[0,0,1],depth:2,start:1,end:24,step:1})` samples the current clip and writes rotation keys. Omit start for a single pose. Pole solving assumes a connected two-bone chain. Playback has no live solver dependency. `lumen.constraint("@Camera","@Cube","aim",2)` creates sampled aim, copy or path motion on unparented objects.
+- `lumen.convertMotion(r, pairs, {restClip:"Idle",restFrame:1,step:1,preview:true})` checks the proposed conversion and logs sample counts. First bind the pairs as in the character example. Use a fresh rig, one rigid mesh per mapped joint and static ancestors. Remove preview to commit. A preview checks conversion only. Other queued commands such as bind still apply. Use Undo after a trial. Scale changes, shear, shape tracks and ambiguous mappings require separate handling. The default step samples every integer frame. Source keys are backed up in the native project, excluded from playback and restored on detach.
+- `clips(r,"create","New")` starts an empty clip. Use `clips(r,"duplicate","Lean",{to:"Copy"})`, `clips(r,"rename","Copy",{to:"Test"})`, `clips(r,"sample","Test",{frame:12})`, `clips(r,"clear","Test",{bone:tip,start:2,end:8})` or `clips(r,"delete","Test")`. Prefix each call with `lumen.`. Omit the bone and range to clear the clip. Position, rotation and scale can be keyed with `lumen.keyframe(box,8,"linear")`. Use linear, smooth, constant or two easing controls.
+
+### Editing and output
+
+Run on the starter scene. The Inspector scan can be expensive for dense meshes.
+
+~~~js
+const x = lumen.object("Cube")
+lumen.geometry(x,"move",{vertices:[0],delta:[0,.2,0],radius:2,falloff:"smooth"})
+lumen.geometry(x,"brush",{vertices:[1],kind:"inflate",radius:1,strength:.05})
+lumen.geometry(x,"group",{name:"Corner",vertices:[0,1]})
+lumen.geometry(x,"shade",{smooth:true,creaseAngle:.7})
+lumen.geometry(x,"normals")
+lumen.geometry(x,"unwrap")
+lumen.surface(x,"Tiles",{pattern:{type:"checker",scale:6}})
+lumen.bakePattern(x)
+lumen.surface(x,"Gold",{color:"#dfae48",metalness:.85},[0])
+lumen.applyTransforms([x],[0,0,0])
+lumen.studio("Softbox")
+const camera = lumen.frameShot("Front",1,[x])
+lumen.camera(camera,{target:[0,0,0]})
+lumen.diagnose(true)
+lumen.renderViews({views:[],turntable:24,video:true,format:"webp",background:"#222222"})
+~~~
+
+- `applyTransforms(ids)` bakes local TRS into positions. Supply a world point to move origins. Supported animation is resampled on whole frames. Use unlocked unbound leaf meshes without live modifiers, layers, caches or shear.
+- `lumen.mergeMeshes([a,b],a,{mode:"static",frame:12})` creates a separate baked mesh. Use `{mode:"rigged"}` for native parts on the same rig without object tracks. Both keep originals visible. Hide originals before exporting the copy. Omitting the third argument uses the original static join policy.
+- `lumen.edgeLoop(x,[0,1])` selects through regular four-edge vertices. Use `lumen.geometry(x,"slide",{edge:[0,1],ratio:.1})` on a supported loop or supply edges. Brush kinds are grab with delta, inflate, pinch and smooth. Falloffs are constant, linear, sharp and smooth. Angles use radians. Unwrap projects and packs islands together.
+- On plain meshes use geometry actions `"weld",{distance:.001}`, `"remesh",{resolution:24}` or `"retopo",{target:1000}`. Rebuilding rejects UVs, seams, masks, face finishes, groups, shape keys and skinning to avoid silent loss. Remesh and retopology need closed input.
+- Surface names or IDs reuse a project material. A settings patch changes shared users. Pass face indices for overrides. Patterns include noise, wave, gradient, rings and checker. Baking makes an independent embedded 128×128 PNG for a single procedural color input. Use texture with normal, roughness and metalness channels for packed maps.
+- Use renderViews with one view for a screenshot. For a PNG sequence use `lumen.renderViews({sequence:[1,24],background:"transparent"})` with a scene camera. Turntable video needs opaque WebP and VP8 support. Outputs are ZIP archives. The worker reports command progress and timings. Cancel before commit to discard the run.
+- Diagnostics report components as information, positions in bytes, triangle counts, missing bone targets and weight or duplicate vertex examples. The optional overlap scan includes visible base meshes. Review contact findings before editing. A component may be an intentional separate part.

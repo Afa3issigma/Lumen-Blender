@@ -4,22 +4,33 @@ import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 
 export async function execute(data: {
   objects: unknown[];
+  materials?:unknown[];
   folders?: unknown[];
   code: string;
   timeout?: number;
   memory?: number;
 }) {
   const module = await newQuickJSWASMModuleFromVariant(variant);
-  const end = performance.now() + Math.min(5000, Math.max(100, data.timeout || 1500));
+  const end = performance.now() + Math.min(30000, Math.max(100, data.timeout || 1500));
   const prefix = `
         "use strict";
         const queue = [];
-        const lumen = {folders: ${JSON.stringify(data.folders ?? [])},objects: ${JSON.stringify(data.objects)}};
-        for (const op of [...${JSON.stringify(folderMethods.map(([key]) => key))},"renderViews","environment","generateLODs","useLOD","loft","sweep","delete","uv","texture","mergeMeshes","clip","camera","light","modifier","boolean","parent","group","pivot","origin","finish","material","select","bevel","extrude","subdivide","duplicate","exportGLB","generate","color","keyframe","primitive","mesh","move","rotate","scale","rename","vertices","log"]) {
+        const lumen = {materials: ${JSON.stringify(data.materials??[])},folders: ${JSON.stringify(data.folders ?? [])},objects: ${JSON.stringify(data.objects)}};
+        lumen.object = key => {
+          const hits=lumen.objects.filter(o=>o.id===key||o.name===key);
+          if(hits.length!==1)throw Error("Missing or ambiguous object "+key+". Use a unique ID.");
+          return hits[0].id;
+        };
+        for (const op of ["bakePattern","geometry","edgeLoop","applyTransforms","diagnose","surface","studio","frameShot","armature","bone","editBone","bind","detach","weights","boneKey","pose","ik","constraint","clips","convertMotion",...${JSON.stringify(folderMethods.map(([key]) => key))},"renderViews","environment","generateLODs","useLOD","loft","sweep","delete","uv","texture","mergeMeshes","clip","camera","light","modifier","boolean","parent","group","pivot","origin","finish","material","select","bevel","extrude","subdivide","duplicate","exportGLB","generate","color","keyframe","primitive","mesh","move","rotate","scale","rename","vertices","log"]) {
           lumen[op] = (...args) => {
             const caller = new Error().stack.split("\\n")[1] || "";
             const line = Number(/eval.js:(\\d+)/.exec(caller)?.[1]);
-            return queue.push([[op,...args],line]);
+            const index=queue.push([[op,...args],line]);
+            if(["frameShot","armature","primitive","mesh","group","generate","loft","sweep","duplicate","mergeMeshes"].includes(op)){
+              const id="#new"+index;
+              queue.push([["handle",id],line]);return id;
+            }
+            return op==="bone"?args[1]:index;
           };
         }
         lumen.curve = spec => spec;

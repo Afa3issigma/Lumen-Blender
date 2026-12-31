@@ -104,12 +104,15 @@ export function deformBinding(mesh: PolyMesh, obj: SceneObject, doc: Doc, frame?
 // Lumen armatures deform in mesh-local space. Generate a joint tree per bound mesh.
 export function exportDocument(doc: Doc, selected?: string[]): Doc {
   const objects = [...doc.objects];
+  const shared=new Map<string,string[]>();
   for (const obj of doc.objects) {
     if (!obj.visible || !obj.skin || !obj.armatureId || (selected && !selected.includes(obj.id))) continue;
     const arm = doc.objects.find((o) => o.id === obj.armatureId);
     if (!arm?.bones?.length) throw Error("The bound armature is missing.");
     const bones = arm.bones;
-    const joints = bones.map(() => uid("joint"));
+    const existing=obj.bindMatrix?shared.get(arm.id):undefined;
+    const joints = existing??bones.map(() => uid("joint"));
+    if(obj.bindMatrix)shared.set(arm.id,joints);
     const indices = new Map(bones.map((bone,i)=>[bone.id,i]));
     const binding: JointBinding = { joints, indices: [], weights: [], inverses: [] };
     for (const influences of obj.skin) {
@@ -122,16 +125,19 @@ export function exportDocument(doc: Doc, selected?: string[]): Doc {
     }
     bones.forEach((b, i) => {
       const boneKeys=(keys:SceneObject["keyframes"])=>keys.filter(k=>k.boneId===b.id&&k.boneRotation)
-        .map(k=>({frame:k.frame,rotation:limitRotation(k.boneRotation!,b.limits),ease:k.ease}));
+        .map(k=>({frame:k.frame,position:position.map((x,j)=>x+(k.boneOffset?.[j]??0)) as Vec3,rotation:limitRotation(k.boneRotation!,b.limits),ease:k.ease}));
       const parent = bones.findIndex((p) => p.id === b.parentId);
       const position: Vec3 = parent < 0 ? b.head : (b.head.map((n, j) => n - bones[parent].head[j]) as Vec3);
-      binding.inverses.push(new THREE.Matrix4().makeTranslation(-b.head[0], -b.head[1], -b.head[2]).toArray());
+      const inverse=new THREE.Matrix4().makeTranslation(-b.head[0], -b.head[1], -b.head[2]);
+      if(obj.bindMatrix)inverse.multiply(new THREE.Matrix4().fromArray(obj.bindMatrix));
+      binding.inverses.push(inverse.toArray());
+      if(existing)return;
       objects.push({
         id: joints[i],
         name: b.name,
         kind: "empty",
-        parentId: joints[parent] ?? obj.id,
-        position,
+        parentId: joints[parent] ?? (obj.bindMatrix?arm.id:obj.id),
+        position:position.map((n,j)=>n+(b.offset?.[j]??0)) as Vec3,
         rotation: b.rotation,
         scale: [1, 1, 1],
         visible: true,
@@ -143,7 +149,7 @@ export function exportDocument(doc: Doc, selected?: string[]): Doc {
         otherClips:arm.otherClips?.map(c=>({name:c.name,keys:boneKeys(c.keys)})),
       });
     });
-    objects[objects.indexOf(obj)] = { ...obj, skin: null, armatureId: null, jointBinding: binding };
+    objects[objects.indexOf(obj)] = { ...obj, ...(obj.bindMatrix && !obj.parentId && !obj.keyframes.length && !doc.objects.some(p=>p.parentId===obj.id) ? {position:[0,0,0] as Vec3,rotation:[0,0,0] as Vec3,scale:[1,1,1] as Vec3}:{}), skin: null, armatureId: null, jointBinding: binding };
   }
   return { ...doc, objects };
 }
@@ -203,6 +209,7 @@ export function assignWeight(obj: SceneObject, joints: string[], vertices: numbe
     weight > 1
   )
     throw Error("Select editable vertices, a joint and a weight between 0 and 1.");
+  if(obj.lockedWeights?.length)throw Error("Unlock the mesh influences in Automate before painting weights.")
   const b = obj.jointBinding;
   for (const v of vertices) {
     const count = b ? b.indices.length / 4 : (obj.skin?.length ?? 0);

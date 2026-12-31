@@ -28,6 +28,7 @@ export function mergeMeshes(doc: Doc, ids: string[], active: string | null) {
   if (Math.abs(inverse.determinant()) < 1e-12) throw Error("Cannot merge a zero-scale mesh.");
   inverse.invert();
   const mesh: PolyMesh = { pos: [], faces: [], uvs: [], mask: [], seams: [] };
+  const groups:Record<string,number[]>=Object.create(null);
   const slots: Record<number, string> = {};
   const base = host.materialId ?? doc.materials[0]?.id;
   let hasUV = false,
@@ -60,6 +61,7 @@ export function mergeMeshes(doc: Doc, ids: string[], active: string | null) {
     if (Math.abs(det) < 1e-12) throw Error(o.name + " has zero scale.");
     const offset = mesh.pos.length / 3;
     if (offset + asset.mesh.pos.length / 3 > 400000) throw Error("Merged mesh exceeds 400,000 vertices.");
+    for(const [key,vertices] of Object.entries(o.vertexGroups??{})){const ids=groups[key]??=[];for(const v of vertices)ids.push(v+offset)}
     const part = transformMesh(asset.mesh, matrix.elements);
     for (const n of part.pos) mesh.pos.push(n);
     for (const seam of part.seams ?? []) {
@@ -88,6 +90,7 @@ export function mergeMeshes(doc: Doc, ids: string[], active: string | null) {
   const error = validateMesh(mesh);
   if (error) throw Error(error);
   const old = new Set(parts.map((o) => o.geometryId!));
+  if(Object.keys(groups).length)host.vertexGroups=groups;
   host.geometryId = uid("geo");
   host.primitive = null;
   host.materialId = base;

@@ -10,7 +10,15 @@ import type { Keyframe, SceneObject, Interp } from "./types";
 export function Timeline() {
   const s = useLumen(),
     o = s.doc.objects.find((x) => x.id === s.activeId);
+  const choices=[...new Set(s.doc.objects.flatMap(x=>[...(x.keyframes.length||x.clipName?[x.clipName??"Timeline"]:[]),...x.otherClips?.map(c=>c.name)??[]]))];
+  const current=s.doc.objects.find(x=>x.keyframes.length&&x.clipName)?.clipName??o?.clipName??choices[0];
   const { frameStart: a, frameEnd: b, fps, interp } = s.doc.settings;
+  useEffect(()=>{
+    const mobile=window.matchMedia("(max-width: 860px)")
+    const changed=()=>{if(mobile.matches)useLumen.getState().patchUi({sideOpen:false})}
+    mobile.addEventListener("change",changed)
+    return ()=>mobile.removeEventListener("change",changed)
+  },[])
   const [tab, view] = useState("Dope sheet");
   const audio = useRef<HTMLAudioElement>(null);
   const [url, load] = useState("");
@@ -113,22 +121,22 @@ export function Timeline() {
         </label>
       </div>
       <div className="lm-time-bar">
+        {choices.length>0 && (
+          <label>Clip <select
+            aria-label="Animation clip"
+            value={current}
+            title="Switch scene clips. Select an animated object or armature to edit its keys." onChange={(e) => {s.switchClip(e.target.value);s.setFrame(a)}}
+          >
+            {choices.map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select></label>
+        )}
         {["Dope sheet", "Graph", "Clips", "Playback"].map((t) => (
           <button key={t} className={t === tab ? "on" : ""} onClick={() => view(t)}>
             {t}
           </button>
         ))}
-        {o && (
-          <select
-            aria-label="Animation clip"
-            value={o.clipName ?? "Timeline"}
-            onChange={(e) => s.switchClip(e.target.value)}
-          >
-            {[o.clipName ?? "Timeline", ...(o.otherClips?.map((c) => c.name) ?? [])].map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
-        )}
         <label>
           <input type="checkbox" checked={s.motionPath} onChange={() => s.patchUi({ motionPath: !s.motionPath })} />{" "}
           Motion path

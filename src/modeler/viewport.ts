@@ -485,9 +485,9 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const useEval = state.mode === "object" || state.mode === "material" || (state.mode === "edit" && state.previewMods && !stroke);
       let poly = asset.mesh;
       const arm = obj.armatureId ? hierarchy.get(obj.armatureId) : undefined;
-      const boneRot = arm && (state.playing||state.preview) ? sampleObject(arm,state.frame,state.doc.settings.interp).boneRot : undefined;
-      const posed = arm?.bones?.map(b=>({...b,rotation:boneRot?.[b.id] ?? b.rotation}));
-      const evalKey = JSON.stringify([obj.geometryId,asset.rev,obj.normalWeight,useEval,obj.modifiers,obj.modifiers.some(m=>m.targetId)?state.revision:0,posed,obj.jointBinding||obj.cache||obj.shapes?.length ? [state.revision,(state.playing||state.preview)?state.frame:null] : null]);
+      const bonePose = arm && (state.playing||state.preview) ? sampleObject(arm,state.frame,state.doc.settings.interp) : undefined;
+      const posed = arm?.bones?.map(b=>({...b,offset:bonePose?.boneOffset?.[b.id]??b.offset,rotation:bonePose?.boneRot[b.id] ?? b.rotation}));
+      const evalKey = JSON.stringify([obj.geometryId,asset.rev,obj.normalWeight,useEval,obj.modifiers,obj.modifiers.some(m=>m.targetId)?state.revision:0,posed,obj.skin||obj.jointBinding||obj.cache||obj.shapes?.length ? [state.revision,(state.playing||state.preview)?state.frame:null] : null]);
       if (useEval && (obj.modifiers.length || posed || obj.jointBinding || obj.cache || obj.shapes?.length)) {
         if (entry.evalKey !== evalKey) {
           entry.evalKey=evalKey;
@@ -556,7 +556,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       const r = pose?.boneRot[b.id] ?? b.rotation;
       return `${b.id}:${r.join(",")}:${b.head.join(",")}:${b.tail.join(",")}`;
     }).join("|") ?? "";
-    const key = `${obj.kind}|${obj.light}|${obj.lightColor}|${obj.lightIntensity}|${obj.lightDistance}|${obj.lightAngle}|${obj.fov}|${state.shading}|${boneKey}|${state.selectedIds.includes(obj.id)}`;
+    const key = `${obj.kind}|${obj.light}|${obj.lightColor}|${obj.lightIntensity}|${obj.lightDistance}|${obj.lightAngle}|${obj.fov}|${state.shading}|${JSON.stringify(pose?.boneOffset)}|${boneKey}|${state.selectedIds.includes(obj.id)}`;
     if (entry.group.userData.helperKey === key && entry.helper) return;
     entry.group.userData.helperKey = key;
     const oldTarget = entry.group.userData.lightTarget as THREE.Object3D | undefined;
@@ -612,7 +612,7 @@ export function createViewport(canvas: HTMLCanvasElement, onStats: (s: Stats) =>
       g.add(new THREE.CameraHelper(cam));
     }
     if (obj.kind === "armature" && obj.bones) {
-      const bones = obj.bones.map((b) => ({ ...b, rotation: pose?.boneRot[b.id] ?? b.rotation }));
+      const bones = obj.bones.map((b) => ({ ...b, offset:pose?.boneOffset?.[b.id]??b.offset,rotation: pose?.boneRot[b.id] ?? b.rotation }));
       const posed = posedBones(bones);
       const positions: number[] = [];
       for (const b of bones) {

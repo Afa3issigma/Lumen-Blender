@@ -147,7 +147,7 @@ function applyWorkspace(id: Workspace) {
   if (id === "sculpting") st.patchUi({ workspace: id, mode: "sculpt", tool: "select", rightTab: "props" });
   if (id === "uv") st.patchUi({ workspace: id, mode: "edit", rightTab: "uv" });
   if (id === "shading") st.patchUi({ workspace: id, mode: "material", rightTab: "nodes", shading: "material" });
-  if (id === "animation") st.patchUi({ workspace: id, mode: "object", timelineOpen: true, rightTab: "props" });
+  if (id === "animation") st.patchUi({ workspace: id, mode: "object", timelineOpen: true, sideOpen: !window.matchMedia("(max-width: 860px)").matches, rightTab: "props" });
   if (id === "rendering") st.patchUi({ workspace: id, mode: "object", shading: "rendered", rightTab: "studio" });
 }
 
@@ -445,7 +445,7 @@ export function ModelerApp() {
             <select title="Shading" value={s.shading} onChange={(e) => s.patchUi({ shading: e.target.value as Shading })}>
               {SHADINGS.map((mode) => <option key={mode} value={mode}>{mode[0].toUpperCase() + mode.slice(1)}</option>)}
             </select>
-            <button type="button" className={s.timelineOpen ? "on" : ""} onClick={() => s.patchUi({ timelineOpen: !s.timelineOpen,preview:false,playing:false })}>Timeline</button>
+            <button type="button" className={s.timelineOpen ? "on" : ""} onClick={() => s.patchUi({ timelineOpen: !s.timelineOpen,sideOpen: !s.timelineOpen && window.matchMedia("(max-width: 860px)").matches ? false : s.sideOpen,preview:false,playing:false })}>Timeline</button>
             <button type="button" onClick={() => viewRef.current?.frameSelection()}>Frame</button>
           </div>
           <div className="lm-view" onContextMenuCapture={(e) => {
@@ -720,7 +720,7 @@ function Properties({ view }: { view: RefObject<ViewportApi | null> }) {
       </Fold>}
       {obj.kind === "mesh" && !obj.jointBinding && s.doc.objects.some(o=>o.kind==="armature") && (
         <Fold title="Skinning">
-          <p className="lm-muted">Auto-weight in local space. Align the mesh and rig origins before binding.</p>
+          <p className="lm-muted">Bind at the current rest position. Lumen accounts for the mesh and rig origins.</p>
           {s.doc.objects.filter(o=>o.kind==="armature").map(o=><button key={o.id} className="lm-chip" onClick={()=>s.bindArmature(o.id)}>{obj.armatureId===o.id?"Rebind":"Bind"} to {o.name}</button>)}
           {obj.skin && <button className="lm-chip" onClick={()=>s.detachSkin(obj.id)}>Detach skin</button>}
         </Fold>
