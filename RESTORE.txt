@@ -1,0 +1,19 @@
+Lumen 4.1.0 | GitHub main and local work
+4827d7a32186c5400f9f2b44f0fcda694c9cdbcd
+
+Extract the ZIP into an empty folder. Lumen-Blender contains the entire local
+checkout, including .git, dist, source, assets, tests and installed Linux packages.
+Use unzip on Linux to preserve symbolic links and executable permissions.
+For a separate clean checkout without internet access, run from this folder:
+git clone Lumen-history.bundle Lumen-restored
+cd Lumen-restored
+git switch -c main 4827d7a32186c5400f9f2b44f0fcda694c9cdbcd
+git fsck --full
+
+With Node.js 24 and npm access, run npm ci in the restored checkout to install
+the locked dependencies for your platform. Then run npm run build or npm run dev.
+The existing dist directory in Lumen-Blender can also be served directly
+with a local static web server without rebuilding.
+
+This is an application backup. Browser-local user projects, hosting credentials,
+deployment settings and GitHub account data are outside the repository.
